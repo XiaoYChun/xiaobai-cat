@@ -945,3 +945,98 @@ class PlaybarWidget(QWidget):
             event.accept()
             return
         super().keyPressEvent(event)
+
+
+class SoapBubbleWidget(_BasePropWidget):
+    """Floating iridescent soap bubble (肥皂泡) that both 小白 and user can pop!"""
+
+    popped_by_user = Signal(float, float)
+
+    def __init__(
+        self,
+        sprite_cache: SpriteCache,
+        ground_y: int,
+        scale: int = 3,
+    ) -> None:
+        super().__init__()
+        self.sprite_cache = sprite_cache
+        self.ground_y = ground_y
+        self.scale_factor = max(2, scale)
+        self.finished = False
+        self._age = 0.0
+        self._max_age = 14.0
+        self._rng = random.Random()
+
+        self.pix = self.sprite_cache.get_prop_pixmap("soap_bubble", self.scale_factor)
+        self._w = self.pix.width() + 14
+        self._h = self.pix.height() + 14
+        self.resize(self._w, self._h)
+
+        avail = _available_geometry()
+        go_right = self._rng.random() < 0.55
+        self.vx = self._rng.uniform(34.0, 56.0) * (1.0 if go_right else -1.0)
+        self.pos_x = float(self._rng.randint(avail.left() + 80, max(avail.left() + 120, avail.right() - 120)))
+        self.pos_y = float(max(avail.top() + 90, ground_y - self._rng.randint(120, 210)))
+        self._base_y = self.pos_y
+        self.move(int(self.pos_x), int(self.pos_y))
+        self.setCursor(Qt.PointingHandCursor)
+        self.show()
+
+    @property
+    def screen_x(self) -> float:
+        return self.pos_x + self._w / 2.0
+
+    @property
+    def screen_y(self) -> float:
+        return self.pos_y + self._h / 2.0
+
+    def pop(self) -> None:
+        self.finished = True
+        self.hide()
+
+    def mousePressEvent(self, event) -> None:
+        if event.button() == Qt.LeftButton and not self.finished:
+            sx, sy = self.screen_x, self.screen_y
+            self.pop()
+            self.popped_by_user.emit(sx, sy)
+            event.accept()
+
+    def step(self, dt: float) -> None:
+        if self.finished:
+            return
+        self._age += dt
+        if self._age >= self._max_age:
+            self.finished = True
+            return
+
+        avail = _available_geometry()
+        self.pos_x += self.vx * dt
+        self._base_y += math.sin(self._age * 0.9) * 10.0 * dt
+        self.pos_y = self._base_y + math.sin(self._age * 2.6) * 14.0
+
+        if self.pos_x < avail.left() + 18:
+            self.pos_x = float(avail.left() + 18)
+            self.vx = abs(self.vx)
+        elif self.pos_x > avail.right() - self._w - 18:
+            self.pos_x = float(avail.right() - self._w - 18)
+            self.vx = -abs(self.vx)
+
+        min_y = float(avail.top() + 45)
+        max_y = float(self.ground_y - self._h - 55)
+        self._base_y = max(min_y, min(max_y, self._base_y))
+        self.pos_y = max(min_y, min(max_y, self.pos_y))
+
+        self.move(int(self.pos_x), int(self.pos_y))
+        self.update()
+
+    def paintEvent(self, _event) -> None:
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.Antialiasing, True)
+        if self._age > self._max_age - 1.2:
+            painter.setOpacity(max(0.0, (self._max_age - self._age) / 1.2))
+        sx = 1.0 + math.sin(self._age * 3.8) * 0.04
+        sy = 1.0 - math.sin(self._age * 3.8) * 0.04
+        cx, cy = self._w / 2.0, self._h / 2.0
+        painter.translate(cx, cy)
+        painter.scale(sx, sy)
+        painter.drawPixmap(-self.pix.width() // 2, -self.pix.height() // 2, self.pix)

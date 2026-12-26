@@ -32,7 +32,12 @@ ACTION_GROUPS: list[dict] = [
     {"id": "type_slam", "title": "打字 · 兴奋双爪", "frames": ["type_slam_1", "type_slam_2"], "fps": 6.0, "over": "prop_keyboard"},
     {"id": "type_think", "title": "打字 · 托腮思考", "frames": ["type_think"], "fps": 1.5, "over": "prop_keyboard"},
     {"id": "read", "title": "举书阅读 & 翻页", "frames": ["read_1", "read_2", "read_1", "read_3"], "fps": 1.6},
+    {"id": "sketch", "title": "写手账涂鸦", "frames": ["sketch_1", "sketch_2"], "fps": 3.2, "over": "prop_sketchpad"},
     {"id": "tea", "title": "喝热茶发呆", "frames": ["sit_1", "sit_2", "blink"], "fps": 1.4, "side": "prop_teacup"},
+    {"id": "knead", "title": "垫子上踩奶", "frames": ["knead_1", "knead_2"], "fps": 2.6, "under": "prop_cushion"},
+    {"id": "catnip", "title": "嗅嗅小猫草", "frames": ["catnip_1", "catnip_2"], "fps": 2.0, "side": "prop_catnip"},
+    {"id": "fishbowl", "title": "鱼缸捞小鱼", "frames": ["fishbowl_1", "fishbowl_2"], "fps": 1.8, "sideFrames": ["prop_fishbowl_1", "prop_fishbowl_2"]},
+    {"id": "tail_chase", "title": "扑尾巴转圈", "frames": ["tail_chase_1", "tail_chase_2"], "fps": 4.2},
     {"id": "box", "title": "纸箱躲猫猫", "frames": ["box_1", "box_2", "box_1", "box_3"], "fps": 1.4},
     {"id": "pounce", "title": "蓄力扑跃", "frames": ["pounce_prep_1", "pounce_prep_2", "jump_up", "fall_down"], "fps": 4.0},
     {"id": "grab", "title": "被拎起来扑腾", "frames": ["grab_1", "grab_2"], "fps": 8.0},
@@ -612,15 +617,18 @@ function renderComposite(canvas, frameName, opts = {}, elapsedSec = 0) {
     const ph = pr.length * ps;
     drawGrid(ctx, pr, DATA.prop_palettes[opts.over], sx + Math.floor((spritePx - pw) / 2), sy + spritePx - ph + s, ps, false);
   }
-  if (opts.side) {
-    const pr = DATA.props[opts.side];
+  const sideProp = (opts.sideFrames && opts.sideFrames.length)
+    ? opts.sideFrames[Math.floor(elapsedSec * 1.3) % opts.sideFrames.length]
+    : opts.side;
+  if (sideProp) {
+    const pr = DATA.props[sideProp];
     const pw = pr[0].length * ps;
     const ph = pr.length * ps;
     const cupX = mirror ? (sx - pw + 2 * s) : (sx + spritePx - 2 * s);
     const cupY = sy + spritePx - ph;
-    drawGrid(ctx, pr, DATA.prop_palettes[opts.side], cupX, cupY, ps, false);
+    drawGrid(ctx, pr, DATA.prop_palettes[sideProp], cupX, cupY, ps, false, `prop:${sideProp}:0`);
     // Live rising steam wisps above teacup!
-    if (opts.side === "prop_teacup") {
+    if (sideProp === "prop_teacup") {
       for (let i = 0; i < 3; i++) {
         const phase = (elapsedSec * 0.9 + i * 0.33) % 1.0;
         const stx = cupX + pw / 2 + (i - 1) * (ps * 2.2) + Math.sin(phase * Math.PI * 2 + i) * ps;
