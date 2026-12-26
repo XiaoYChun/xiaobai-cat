@@ -22,11 +22,11 @@ from PySide6.QtGui import (
 )
 from PySide6.QtWidgets import QMenu, QWidget
 
-from desktop_sensor import ActivitySnapshot, DesktopSensor, WindowInfo
-from particles import ParticleSystem
-from sound_fx import SoundBank
-from sprites import ACCESSORIES, PIN_PROPS, SKINS, SpriteCache
-from world_props import (
+from .desktop_sensor import ActivitySnapshot, DesktopSensor, WindowInfo
+from .particles import ParticleSystem
+from .sound_fx import SoundBank
+from .sprites import ACCESSORIES, PIN_PROPS, SKINS, SpriteCache
+from .world_props import (
     ButterflyWidget,
     FoodWidget,
     GiftWidget,

@@ -17,7 +17,7 @@ from PySide6.QtGui import (
 )
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget
 
-from sprites import SpriteCache
+from .sprites import SpriteCache
 
 
 def _available_geometry() -> QRect:

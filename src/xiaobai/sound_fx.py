@@ -10,7 +10,7 @@ import wave
 from pathlib import Path
 
 _SAMPLE_RATE = 22050
-_SFX_DIR = Path(__file__).resolve().parent / "assets" / "sfx"
+_SFX_DIR = Path(__file__).resolve().parents[2] / "assets" / "sfx"
 
 
 def _write_wav(path: Path, samples: list[float]) -> None:

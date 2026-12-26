@@ -3,9 +3,15 @@
 from __future__ import annotations
 
 import json
+import sys
 from pathlib import Path
 
-import sprites
+ROOT = Path(__file__).resolve().parents[1]
+_SRC = ROOT / "src"
+if str(_SRC) not in sys.path:
+    sys.path.insert(0, str(_SRC))
+
+from xiaobai import sprites  # noqa: E402
 
 ACTION_GROUPS: list[dict] = [
     {"id": "idle", "title": "待机 · 呼吸", "frames": ["idle_1", "idle_2", "idle_3"], "fps": 2.4},
@@ -905,7 +911,8 @@ def main() -> int:
         "head_anchors": sprites.HEAD_ANCHORS,
         "actions": ACTION_GROUPS,
     }
-    out_path = Path(__file__).resolve().parent / "review_studio.html"
+    out_path = ROOT / "docs" / "review_studio.html"
+    out_path.parent.mkdir(parents=True, exist_ok=True)
     html = HTML_TEMPLATE.replace(
         "__SPRITE_DATA__", json.dumps(payload, ensure_ascii=False)
     )
