@@ -54,7 +54,6 @@ class PetState(Enum):
     TEA_TIME = auto()
     BOX = auto()
     PERCH = auto()
-    EDGE_PEEK = auto()
     TYPING = auto()
     WATCH_WHIRL = auto()
     CHASE = auto()
@@ -220,13 +219,11 @@ class PetWidget(QWidget):
         self.sounds = SoundBank(enabled=self.sound_enabled, volume=0.22)
 
         # Surface / perching state
-        # "taskbar" | "window_top" | "window_side" | "pinned"
+        # "taskbar" | "window_top" | "pinned"
         self.surface_mode = "taskbar"
         self.perched_hwnd: int | None = None
-        self.edge_side = "right"  # "left" | "right" when peeking along window side
-        self.edge_offset_y = 180.0
         self.pinned_pos: tuple[float, float] | None = None
-        self._window_visit_cooldown = self.rng.uniform(180.0, 300.0)
+        self._window_visit_cooldown = self.rng.uniform(120.0, 210.0)
 
         # Core stats
         self.fullness = 80.0
@@ -286,10 +283,12 @@ class PetWidget(QWidget):
         self._break_chain_tea = False
         self._meteor_waves = 0
         self._meteor_timer = 0.0
-        self._event_cooldown = self.rng.uniform(180.0, 320.0)
+        self._event_cooldown = self.rng.uniform(35.0, 65.0)
         self._last_event_name = ""
         self._box_hovering = False
         self._tail_flick_cooldown = 0.0
+        self._tail_chase_dir = 1.0
+        self._tail_chase_leg_time = 0.0
 
         # v8 companion interaction timers
         self._chin_last_pos: QPoint | None = None
@@ -573,32 +572,35 @@ class PetWidget(QWidget):
     def attach_to_window(
         self, win: WindowInfo | None = None, user_initiated: bool = False
     ) -> bool:
-        """Climb onto the active window top edge, or peek from its vertical edge if maximized."""
-        if win is None:
+        """Climb onto a visible window top edge, or gently float-pin near it if maximized."""
+        candidates: list[WindowInfo] = []
+        if win is not None:
+            candidates.append(win)
+        else:
             fg = self._last_snapshot.foreground
-            if fg is not None and fg.process_hint != "desktop" and fg.rect.width() >= 160:
-                win = fg
-            else:
-                for cand in self._last_snapshot.visible_windows:
-                    if cand.rect.width() >= 200 and cand.rect.height() >= 140:
-                        win = cand
-                        break
-        if win is None:
-            self.emote("(・ω・)?", 1.8, style="thought")
+            if fg is not None and fg.process_hint != "desktop" and fg.rect.width() >= 180:
+                candidates.append(fg)
+            candidates.extend(
+                c for c in self._last_snapshot.visible_windows if c.rect.width() >= 180 and c.rect.height() >= 120
+            )
+        if not candidates:
+            if user_initiated:
+                self.emote("(・ω・)?", 1.8, style="thought")
             return False
 
-        avail = _available_geometry()
-        self.perched_hwnd = win.hwnd
-        self.pinned_pos = None
-        self.vx = 0.0
-        self.vy = 0.0
-
-        # If window has room above its top border, perch right on the titlebar edge!
-        if win.rect.top() >= 68:
+        # Prefer any window whose top edge has room above it (>= 68 logical px)
+        target_top = next((c for c in candidates if c.rect.top() >= 68), None)
+        if target_top is not None:
+            self.perched_hwnd = target_top.hwnd
+            self.pinned_pos = None
+            self.vx = 0.0
+            self.vy = 0.0
             self.surface_mode = "window_top"
-            tx = win.rect.left() + min(win.rect.width() * 0.72, max(80.0, win.rect.width() - 95.0))
+            tx = target_top.rect.left() + min(
+                target_top.rect.width() * 0.72, max(80.0, target_top.rect.width() - 95.0)
+            )
             self.pos_x = float(tx) - self._canvas_w / 2.0
-            self.pos_y = float(win.rect.top()) - self._feet_offset_from_top()
+            self.pos_y = float(target_top.rect.top()) - self._feet_offset_from_top()
             self._clamp_x_to_surface()
             self._enter_state(PetState.PERCH, self.rng.uniform(120.0, 240.0))
             self.move(int(self.pos_x), int(self.pos_y))
@@ -608,28 +610,15 @@ class PetWidget(QWidget):
             self.emote("|ω･)ﾉ", 2.0)
             return True
 
-        # Tall / maximized window (like Antigravity!): peek from left or right edge!
-        space_right = avail.right() - win.rect.right()
-        space_left = win.rect.left() - avail.left()
-        self.surface_mode = "window_side"
-        self.edge_offset_y = float(self.rng.randint(150, 250))
-        if space_right >= space_left:
-            self.edge_side = "right"
-            # Sprite rests flush against win.rect.right(), facing inward (left)
-            self.pos_x = float(win.rect.right()) - (self._canvas_w + self._sprite_px) / 2.0 + self.scale_factor * 2
-            self.facing_left = False  # edge_peek sprite natively hugs right edge facing left!
-        else:
-            self.edge_side = "left"
-            self.pos_x = float(win.rect.left()) - (self._canvas_w - self._sprite_px) / 2.0 - self.scale_factor * 2
-            self.facing_left = True  # mirrored hugs left edge facing right!
-
-        self.pos_y = float(win.rect.top() + self.edge_offset_y) - self._sprite_rect().center().y()
-        self._enter_state(PetState.EDGE_PEEK, self.rng.uniform(120.0, 240.0))
+        # All windows are maximized: stay quiet passively, or float-pin playfully if requested!
+        if not user_initiated:
+            return False
+        ref = candidates[0]
+        avail = _available_geometry()
+        self.pos_x = float(max(avail.left() + 40, min(avail.right() - self._canvas_w - 40, ref.rect.right() - self._canvas_w - 24)))
+        self.pos_y = float(max(avail.top() + 60, min(self._taskbar_window_y() - 120, ref.rect.top() + 90)))
         self.move(int(self.pos_x), int(self.pos_y))
-        self.particles.spawn_sparkle(self._canvas_w / 2.0, self._sprite_rect().center().y(), 5)
-        if user_initiated:
-            self.sounds.play("pop", cooldown=0.25, volume_scale=0.85)
-        self.emote("|ω･)", 2.2, style="thought")
+        self.pin_current_position()
         return True
 
     # ------------------------------------------------------------------
@@ -680,8 +669,6 @@ class PetWidget(QWidget):
         self.manual_wand_enabled = target
         if target:
             self.clear_wand()
-            if self.surface_mode == "window_side":
-                self._detach_surface()
             floor_y = self._current_surface_bottom_y()
             avail = _available_geometry()
             start_x = int(max(avail.left() + 60, min(avail.right() - 60, QCursor.pos().x())))
@@ -752,8 +739,6 @@ class PetWidget(QWidget):
     def spawn_paper_plane(self, user_initiated: bool = True) -> None:
         self.clear_paper_plane()
         self._toy_sound_active = user_initiated
-        if self.surface_mode == "window_side":
-            self._detach_surface()
         floor_y = self._current_surface_bottom_y()
         self.active_paper_plane = PaperPlaneWidget(
             self.sprite_cache, floor_y, scale=max(2, self.scale_factor - 1)
@@ -771,8 +756,6 @@ class PetWidget(QWidget):
     def spawn_bubble(self, user_initiated: bool = True) -> None:
         self.clear_bubble()
         self._toy_sound_active = user_initiated
-        if self.surface_mode == "window_side":
-            self._detach_surface()
         floor_y = self._current_surface_bottom_y()
         bubble = SoapBubbleWidget(
             self.sprite_cache, floor_y, scale=max(2, self.scale_factor - 1)
@@ -800,8 +783,6 @@ class PetWidget(QWidget):
     def trigger_break_reminder(self, user_initiated: bool = False) -> None:
         if self.state in (PetState.DRAGGED, PetState.FALLING):
             return
-        if self.surface_mode == "window_side":
-            self._detach_surface()
         self.pos_y = self._current_floor_y()
         self.vx = 0.0
         self.vy = 0.0
@@ -822,7 +803,7 @@ class PetWidget(QWidget):
         self.scale_factor = scale
         self._apply_window_size()
         self.pos_x = old_cx - self._canvas_w / 2.0
-        if on_floor and self.surface_mode != "window_side":
+        if on_floor:
             self.pos_y = self._current_floor_y()
         self._clamp_x_to_surface()
         self.move(int(self.pos_x), int(self.pos_y))
@@ -832,8 +813,6 @@ class PetWidget(QWidget):
     def start_action(self, action: str) -> None:
         if self.state in (PetState.DRAGGED, PetState.FALLING):
             return
-        if self.surface_mode == "window_side" and action not in ("sleep",):
-            self._detach_surface()
         self.pos_y = self._current_floor_y()
         self.vx = 0.0
         self.vy = 0.0
@@ -886,7 +865,9 @@ class PetWidget(QWidget):
             self.sounds.play("pop", cooldown=0.25, volume_scale=0.85)
             self.emote("(★ω★)", 2.2, style="thought")
         elif action == "tail_chase":
-            self._tail_chase_flip_timer = 0.42
+            self._tail_chase_dir = -1.0 if self.facing_left else 1.0
+            self._tail_chase_leg_time = 0.48
+            self.vx = self._tail_chase_dir * 210.0
             self._enter_state(PetState.TAIL_CHASE, self.rng.uniform(4.5, 6.5))
             self.sounds.play_random(MEOW_PLAY, cooldown=0.20, volume_scale=0.98)
             self.emote("(ﾉ≧∀≦)ﾉ", 2.0)
@@ -958,8 +939,6 @@ class PetWidget(QWidget):
 
     def spawn_food(self, food_type: str = "fish") -> None:
         self.clear_food()
-        if self.surface_mode == "window_side":
-            self._detach_surface()
         min_x, max_x = self._current_bounds_x()
         surf_y = self._current_surface_bottom_y()
         cx = self._center_screen_x()
@@ -996,11 +975,8 @@ class PetWidget(QWidget):
             candidates = [e for e in EVENT_KEYS if e != self._last_event_name]
             event_name = self.rng.choice(candidates)
         self._last_event_name = event_name
-        self._event_cooldown = self.rng.uniform(180.0, 320.0)
+        self._event_cooldown = self.rng.uniform(75.0, 135.0)
         self._toy_sound_active = user_initiated
-
-        if self.surface_mode == "window_side" and event_name != "meteor":
-            self._detach_surface()
 
         avail = _available_geometry()
         floor_y = self._current_surface_bottom_y()
@@ -1107,8 +1083,6 @@ class PetWidget(QWidget):
     def trigger_trick(self) -> None:
         if self.state in (PetState.DRAGGED, PetState.FALLING):
             return
-        if self.surface_mode == "window_side":
-            self._detach_surface()
         self.pos_y = self._current_floor_y()
         self._trick_kind = self.rng.choice(["flip", "zoomies"])
         self._trick_dir = -1.0 if self.facing_left else 1.0
@@ -1260,8 +1234,8 @@ class PetWidget(QWidget):
                 self._meteor_timer = self.rng.uniform(0.55, 0.95)
                 self.particles.spawn_shooting_star(self._canvas_w, self._canvas_h)
 
-        # Track perched/side-edge window smoothly
-        if self.state != PetState.DRAGGED and self.surface_mode in ("window_top", "window_side"):
+        # Track perched window smoothly
+        if self.state != PetState.DRAGGED and self.surface_mode == "window_top":
             self._sync_to_perched_window()
 
         # Real-time user activity sync (typing / mouse whirl / AFK)
@@ -1271,7 +1245,21 @@ class PetWidget(QWidget):
         # Hover-petting snuggle & subtle head-top cursor attraction (never fights user!)
         self._update_hover_petting(dt, snap)
 
-        # Occasional auto climb/peek on active foreground window
+        # Occasional auto climb on active/visible window with room above its top edge
+        passive_eligible_states = (
+            PetState.IDLE,
+            PetState.WALK,
+            PetState.SIT,
+            PetState.LOAF,
+            PetState.GROOM,
+            PetState.PERCH,
+            PetState.READING,
+            PetState.TEA_TIME,
+            PetState.KNEAD,
+            PetState.CATNIP,
+            PetState.FISHBOWL,
+            PetState.SKETCH,
+        )
         if (
             self.window_perch_enabled
             and self.surface_mode == "taskbar"
@@ -1282,17 +1270,17 @@ class PetWidget(QWidget):
             and self.active_gift is None
             and self.active_paper_plane is None
             and self.active_bubble is None
-            and self.state in (PetState.IDLE, PetState.SIT, PetState.WALK)
+            and self.state in passive_eligible_states
             and snap.foreground is not None
             and snap.foreground.process_hint != "desktop"
             and snap.foreground.rect.width() >= 220
         ):
             self._window_visit_cooldown -= dt
             if self._window_visit_cooldown <= 0.0:
-                self._window_visit_cooldown = self.rng.uniform(180.0, 300.0)
+                self._window_visit_cooldown = self.rng.uniform(120.0, 210.0)
                 self.attach_to_window(snap.foreground, user_initiated=False)
 
-        # Auto random event director
+        # Auto random event director (ticks during ALL cozy non-busy states!)
         if (
             self.auto_events_enabled
             and not self.manual_wand_enabled
@@ -1304,7 +1292,7 @@ class PetWidget(QWidget):
             and self.active_wand is None
             and self.active_paper_plane is None
             and self.active_bubble is None
-            and self.state in (PetState.IDLE, PetState.WALK, PetState.SIT, PetState.GROOM, PetState.PERCH)
+            and self.state in passive_eligible_states
         ):
             self._event_cooldown -= dt
             if self._event_cooldown <= 0.0:
@@ -1591,14 +1579,6 @@ class PetWidget(QWidget):
             if self.state not in (PetState.POUNCE, PetState.FALLING, PetState.TRICK):
                 self.pos_y = float(win.rect.top()) - self._feet_offset_from_top()
                 self._clamp_x_to_surface()
-        elif self.surface_mode == "window_side":
-            if self.edge_side == "right":
-                self.pos_x = float(win.rect.right()) - (self._canvas_w + self._sprite_px) / 2.0 + self.scale_factor * 2
-                self.facing_left = False
-            else:
-                self.pos_x = float(win.rect.left()) - (self._canvas_w - self._sprite_px) / 2.0 - self.scale_factor * 2
-                self.facing_left = True
-            self.pos_y = float(win.rect.top() + self.edge_offset_y) - self._sprite_rect().center().y()
 
     def _handle_activity_sync(self, snap: ActivitySnapshot, dt: float) -> None:
         calm_states = (
@@ -1618,7 +1598,7 @@ class PetWidget(QWidget):
         )
         # 1. Responsive yet independent typing companion:
         #    Requires >= 2 key pulses within 2.5s, respects cooldown, ~72% chance to join!
-        if snap.key_pulse and self.surface_mode != "window_side":
+        if snap.key_pulse:
             if self.state == PetState.TYPING:
                 self._since_last_key = 0.0
                 self._think_emoted = False
@@ -1654,7 +1634,7 @@ class PetWidget(QWidget):
         )
         near_ready = (cursor_dist <= 230.0) and (self._cursor_near_time >= 0.8)
 
-        if near_ready and self.surface_mode != "window_side" and self.state not in (
+        if near_ready and self.state not in (
             PetState.DRAGGED,
             PetState.FALLING,
             PetState.TRICK,
@@ -1716,7 +1696,6 @@ class PetWidget(QWidget):
             snap.music_playing
             and self._music_dance_cooldown <= 0.0
             and not self._is_late_night()
-            and self.surface_mode != "window_side"
             and self.state in (PetState.IDLE, PetState.SIT, PetState.LOAF, PetState.PERCH)
             and self.active_food is None
             and self.active_wand is None
@@ -1739,7 +1718,6 @@ class PetWidget(QWidget):
         if (
             snap.active_minutes >= 45.0
             and self._break_remind_cooldown <= 0.0
-            and self.surface_mode != "window_side"
             and self.state in calm_states
             and self.active_food is None
             and self.active_wand is None
@@ -1753,7 +1731,6 @@ class PetWidget(QWidget):
             near_ready
             and self._dizzy_cooldown <= 0.0
             and snap.mouse_whirl > 0.82
-            and self.surface_mode != "window_side"
         ):
             if self.state in (PetState.IDLE, PetState.SIT, PetState.PERCH, PetState.GROOM, PetState.WATCH_WHIRL):
                 self._whirl_sustain += dt
@@ -1777,7 +1754,6 @@ class PetWidget(QWidget):
         if (
             snap.idle_seconds > 55.0
             and self.state in (PetState.IDLE, PetState.SIT, PetState.PERCH, PetState.GROOM)
-            and self.surface_mode != "window_side"
         ):
             self._chain_nap = True
             self._enter_state(PetState.YAWN, 1.55)
@@ -1957,13 +1933,6 @@ class PetWidget(QWidget):
                             self.sounds.play_random(MEOW_BONK, cooldown=0.18, volume_scale=1.0)
                         self.emote("(;° ロ°)", 1.8)
                     self._enter_state(PetState.IDLE, 1.6)
-            return
-
-        if self.state == PetState.EDGE_PEEK:
-            self.state_timer -= dt
-            if self.state_timer <= 0.0:
-                self._detach_surface()
-                self._enter_state(PetState.FALLING, 1.0)
             return
 
         if self.state == PetState.TYPING:
@@ -2345,17 +2314,38 @@ class PetWidget(QWidget):
 
         if self.state == PetState.TAIL_CHASE:
             self.state_timer -= dt
-            self._tail_chase_flip_timer -= dt
-            if self._tail_chase_flip_timer <= 0.0:
-                self._tail_chase_flip_timer = 0.42
-                self.facing_left = not self.facing_left
+            self._tail_chase_leg_time -= dt
+            speed = 210.0
+            self.vx = self._tail_chase_dir * speed
+            self.facing_left = self._tail_chase_dir < 0
+            self.pos_x += self.vx * dt
+
+            hit_wall = False
+            if self.pos_x <= min_x:
+                self.pos_x = min_x
+                self._tail_chase_dir = 1.0
+                hit_wall = True
+            elif self.pos_x >= max_x:
+                self.pos_x = max_x
+                self._tail_chase_dir = -1.0
+                hit_wall = True
+
+            if hit_wall or self._tail_chase_leg_time <= 0.0:
+                if not hit_wall:
+                    self._tail_chase_dir = -self._tail_chase_dir
+                self._tail_chase_leg_time = 0.48
+                self.facing_left = self._tail_chase_dir < 0
+                self.squash_x = 0.88
+                self.squash_y = 1.14
                 self.particles.spawn_dust(
                     self._canvas_w / 2.0,
                     self._sprite_rect().bottom() - 2,
                     1.0 if self.facing_left else -1.0,
-                    1,
+                    2,
                 )
+
             if self.state_timer <= 0.0:
+                self.vx = 0.0
                 self._enter_state(PetState.SIT, self.rng.uniform(90.0, 150.0))
                 self.emote("(⁄ ⁄•⁄ω⁄•⁄ ⁄)", 2.2, style="thought")
             return
@@ -2699,7 +2689,8 @@ class PetWidget(QWidget):
             self._enter_state(PetState.GROOM, self.rng.uniform(12.0, 22.0))
         elif roll < 0.91:
             self.vx = 0.0
-            self._tail_chase_flip_timer = 0.42
+            self._tail_chase_dir = -1.0 if self.facing_left else 1.0
+            self._tail_chase_leg_time = 0.48
             self._enter_state(PetState.TAIL_CHASE, self.rng.uniform(4.5, 6.5))
         elif roll < 0.94:
             self.vx = 0.0
@@ -2827,17 +2818,38 @@ class PetWidget(QWidget):
 
         if self.state == PetState.TAIL_CHASE:
             self.state_timer -= dt
-            self._tail_chase_flip_timer -= dt
-            if self._tail_chase_flip_timer <= 0.0:
-                self._tail_chase_flip_timer = 0.42
-                self.facing_left = not self.facing_left
+            self._tail_chase_leg_time -= dt
+            speed = 210.0
+            self.vx = self._tail_chase_dir * speed
+            self.facing_left = self._tail_chase_dir < 0
+            self.pos_x += self.vx * dt
+
+            hit_wall = False
+            if self.pos_x <= min_x:
+                self.pos_x = min_x
+                self._tail_chase_dir = 1.0
+                hit_wall = True
+            elif self.pos_x >= max_x:
+                self.pos_x = max_x
+                self._tail_chase_dir = -1.0
+                hit_wall = True
+
+            if hit_wall or self._tail_chase_leg_time <= 0.0:
+                if not hit_wall:
+                    self._tail_chase_dir = -self._tail_chase_dir
+                self._tail_chase_leg_time = 0.48
+                self.facing_left = self._tail_chase_dir < 0
+                self.squash_x = 0.88
+                self.squash_y = 1.14
                 self.particles.spawn_dust(
                     self._canvas_w / 2.0,
                     self._sprite_rect().bottom() - 2,
                     1.0 if self.facing_left else -1.0,
-                    1,
+                    2,
                 )
+
             if self.state_timer <= 0.0:
+                self.vx = 0.0
                 self._enter_state(PetState.SIT, self.rng.uniform(90.0, 150.0))
                 self.emote("(⁄ ⁄•⁄ω⁄•⁄ ⁄)", 2.2, style="thought")
             return
@@ -2863,8 +2875,6 @@ class PetWidget(QWidget):
             return "sit_1" if int(t * 1.2) % 2 == 0 else "sit_2"
         if self.state == PetState.PERCH:
             return "perch_1" if int(t * 1.4) % 2 == 0 else "perch_2"
-        if self.state == PetState.EDGE_PEEK:
-            return "edge_peek_1" if int(t * 1.5) % 3 != 0 else "edge_peek_2"
         if self.state == PetState.WATCH_WHIRL:
             return "watch_1" if int(t * 4.0) % 2 == 0 else "watch_2"
         if self.state == PetState.SIT:
@@ -2926,6 +2936,7 @@ class PetWidget(QWidget):
             PetState.WALK_TO_GIFT,
             PetState.PLAY_YARN,
             PetState.PLAY_WAND,
+            PetState.TAIL_CHASE,
         ) and abs(self.vx) > 20.0:
             freq = 12.0 if abs(self.vx) > 150.0 else 7.5
             hop_dy = -abs(math.sin(self._anim_time * freq)) * 2.5
@@ -2935,8 +2946,8 @@ class PetWidget(QWidget):
         if self.surface_mode == "pinned" and self.pin_style in ("cloud", "moon", "balloon"):
             pin_float_dy = math.sin(self._anim_time * 2.2) * 3.0
 
-        # 1. Soft ground shadow (skip during sideways peek & mid-air pinned perches)
-        if self.state != PetState.EDGE_PEEK and self.surface_mode != "pinned":
+        # 1. Soft ground shadow (skip during mid-air pinned perches)
+        if self.surface_mode != "pinned":
             shadow_scale = max(0.28, 1.0 - (height_above + abs(hop_dy)) / 340.0)
             painter.setPen(Qt.NoPen)
             painter.setBrush(QColor(18, 14, 24, int(72 * shadow_scale)))
@@ -3059,7 +3070,7 @@ class PetWidget(QWidget):
         ):
             effective_acc = "sleep_cap"
 
-        if effective_acc != "none" and self.state != PetState.EDGE_PEEK:
+        if effective_acc != "none":
             acc_pix = self.sprite_cache.get_prop_pixmap(
                 effective_acc, self.scale_factor, self.facing_left
             )
@@ -3726,7 +3737,7 @@ class PetWidget(QWidget):
 
     def _set_window_perch_enabled(self, checked: bool) -> None:
         self.window_perch_enabled = checked
-        if not checked and self.surface_mode in ("window_top", "window_side"):
+        if not checked and self.surface_mode == "window_top":
             self.return_to_taskbar()
         self.settings_changed.emit()
 
@@ -3738,7 +3749,7 @@ class PetWidget(QWidget):
     def _set_auto_events_enabled(self, checked: bool) -> None:
         self.auto_events_enabled = checked
         if checked:
-            self._event_cooldown = self.rng.uniform(24.0, 38.0)
+            self._event_cooldown = self.rng.uniform(35.0, 65.0)
             self.emote("(*°▽°*) ✧", 1.8)
         else:
             self.emote("(－ω－)", 1.6, style="thought")

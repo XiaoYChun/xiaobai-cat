@@ -29,7 +29,7 @@ xiaobai-cat/
 │       ├── __init__.py              # 包信息与版本号
 │       ├── app.py                   # QApplication、系统托盘与全局热键
 │       ├── pet_widget.py            # 主桌宠状态机、物理、交互与绘制
-│       ├── sprites.py               # 73 帧 24×24 手绘像素图集与缓存
+│       ├── sprites.py               # 71 帧 24×24 手绘像素图集与缓存
 │       ├── world_props.py           # 独立道具窗口（零食/逗猫棒/纸飞机/游乐场栏）
 │       ├── particles.py             # 60 FPS 粒子特效系统
 │       ├── desktop_sensor.py        # 只读 Win32 窗口/键鼠手势/剪贴板/WASAPI 感知
@@ -77,7 +77,7 @@ python -m venv .venv
 
 ## 动作审核工坊
 
-双击打开 [docs/review_studio.html](docs/review_studio.html) 即可离线查看全部 73 帧与动画组、切换配饰/放大倍率/背景/镜像，并一键导出 Markdown 修改意见。
+双击打开 [docs/review_studio.html](docs/review_studio.html) 即可离线查看全部 71 帧与动画组、切换配饰/放大倍率/背景/镜像，并一键导出 Markdown 修改意见。
 
 修改 `src/xiaobai/sprites.py` 后可重新生成审核页与 README 展示图：
 

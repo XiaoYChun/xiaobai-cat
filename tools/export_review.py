@@ -37,7 +37,7 @@ ACTION_GROUPS: list[dict] = [
     {"id": "knead", "title": "垫子上踩奶", "frames": ["knead_1", "knead_2"], "fps": 2.6, "under": "prop_cushion"},
     {"id": "catnip", "title": "嗅嗅小猫草", "frames": ["catnip_1", "catnip_2"], "fps": 2.0, "side": "prop_catnip"},
     {"id": "fishbowl", "title": "鱼缸捞小鱼", "frames": ["fishbowl_1", "fishbowl_2"], "fps": 1.8, "sideFrames": ["prop_fishbowl_1", "prop_fishbowl_2"]},
-    {"id": "tail_chase", "title": "扑尾巴转圈", "frames": ["tail_chase_1", "tail_chase_2"], "fps": 4.2},
+    {"id": "tail_chase", "title": "扑尾巴转圈", "frames": ["tail_chase_1", "tail_chase_2"], "fps": 4.2, "scamper": True},
     {"id": "box", "title": "纸箱躲猫猫", "frames": ["box_1", "box_2", "box_1", "box_3"], "fps": 1.4},
     {"id": "pounce", "title": "蓄力扑跃", "frames": ["pounce_prep_1", "pounce_prep_2", "jump_up", "fall_down"], "fps": 4.0},
     {"id": "grab", "title": "被拎起来扑腾", "frames": ["grab_1", "grab_2"], "fps": 8.0},
@@ -49,7 +49,6 @@ ACTION_GROUPS: list[dict] = [
     {"id": "dizzy", "title": "晕眩转圈", "frames": ["dizzy_1", "dizzy_2"], "fps": 6.0},
     {"id": "watch", "title": "好奇盯鼠标", "frames": ["watch_1", "watch_2"], "fps": 3.5},
     {"id": "star_eyes", "title": "星星眼", "frames": ["star_eyes"], "fps": 1.5},
-    {"id": "edge_peek", "title": "窗口侧边探头", "frames": ["edge_peek_1", "edge_peek_2"], "fps": 1.8},
     {"id": "perch_cloud", "title": "悬空停靠 · 小云朵", "frames": ["perch_1", "perch_2"], "fps": 1.5, "pin": "cloud"},
     {"id": "perch_shelf", "title": "悬空停靠 · 木隔板", "frames": ["perch_1", "perch_2"], "fps": 1.5, "pin": "shelf"},
     {"id": "perch_moon", "title": "悬空停靠 · 小月亮", "frames": ["perch_1", "perch_2"], "fps": 1.5, "pin": "moon"},
@@ -513,14 +512,18 @@ function renderComposite(canvas, frameName, opts = {}, elapsedSec = 0) {
   const spritePx = 24 * s;
   const sx = Math.round((cw - spritePx) / 2);
   const sy = Math.round(ch - spritePx - 6 * s);
-  const mirror = state.mirror;
+  const mirror = opts.scamper
+    ? (Math.sin(elapsedSec * 4.4) < 0 ? !state.mirror : state.mirror)
+    : state.mirror;
+  const scamperDx = opts.scamper ? Math.round(Math.sin(elapsedSec * 4.4) * (s * 8.5)) : 0;
+  const scamperDy = opts.scamper ? -Math.round(Math.abs(Math.sin(elapsedSec * 8.8)) * (s * 1.4)) : 0;
   const floatDy = (opts.pin === "cloud" || opts.pin === "moon" || opts.pin === "balloon")
     ? Math.round(Math.sin(elapsedSec * 2.2) * (s * 0.8))
     : 0;
   const swayAngle = opts.parachute ? Math.sin(elapsedSec * 2.6) * 0.16 : 0;
 
   ctx.save();
-  if (floatDy !== 0) ctx.translate(0, floatDy);
+  if (floatDy !== 0 || scamperDx !== 0 || scamperDy !== 0) ctx.translate(scamperDx, floatDy + scamperDy);
   if (swayAngle !== 0) {
     const px = Math.round(sx + spritePx / 2);
     const py = Math.round(sy - 6 * s);
@@ -595,7 +598,7 @@ function renderComposite(canvas, frameName, opts = {}, elapsedSec = 0) {
 
   // Accessory (or forced preview accessory like sleep_cap)
   const accName = (state.acc === "none" && opts.forceAcc) ? opts.forceAcc : state.acc;
-  if (accName !== "none" && !frameName.startsWith("edge_peek_")) {
+  if (accName !== "none") {
     const [ax, ay] = getAccAnchor(frameName, accName, mirror);
     drawGrid(
       ctx,
