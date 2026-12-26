@@ -91,6 +91,19 @@ class PetState(Enum):
     TRICK = auto()
 
 
+_PURSUIT_STATES = (
+    PetState.CHASE,
+    PetState.WALK_TO_FOOD,
+    PetState.WALK_TO_GIFT,
+    PetState.PLAY_YARN,
+    PetState.PLAY_WAND,
+    PetState.CHASE_BUTTERFLY,
+    PetState.CHASE_PLANE,
+    PetState.CHASE_BUBBLE,
+    PetState.FETCH_BALL,
+)
+
+
 # Pure kaomoji / symbol expressions — zero spoken language!
 IDLE_EMOTES = [
     "(・ω・)",
@@ -354,6 +367,7 @@ class PetWidget(QWidget):
 
         # Animation & timers
         self._anim_time = 0.0
+        self._gait_phase = 0.0
         self._blink_timer = self.rng.uniform(2.5, 5.2)
         self._blinking = False
         self._zzz_timer = 0.0
@@ -1655,8 +1669,10 @@ class PetWidget(QWidget):
             if self.active_rain_cloud.finished:
                 self.clear_rain_cloud()
 
-        # State update
+        # Count only movement along the surface, after clamping at its edges.
+        previous_x = self.pos_x
         self._update_state(dt)
+        self._advance_gait(abs(self.pos_x - previous_x))
 
         # Squash & stretch spring
         spring = min(1.0, dt * 11.5)
@@ -3125,6 +3141,25 @@ class PetWidget(QWidget):
     # ------------------------------------------------------------------
     # Rendering
     # ------------------------------------------------------------------
+    def _is_running(self) -> bool:
+        if self.state == PetState.TRICK:
+            return self._trick_kind == "zoomies"
+        return self.state in _PURSUIT_STATES and abs(self.vx) > 150.0
+
+    def _advance_gait(self, distance: float) -> None:
+        running = self._is_running()
+        if not running and self.state != PetState.WALK and self.state not in _PURSUIT_STATES:
+            self._gait_phase = 0.0
+            return
+        if not distance:
+            # A blocked chase must not freeze on the airborne run_1 pose.
+            self._gait_phase = 1.0 if running else 0.0
+            return
+        # In sprite pixels the stance paw travels 5 columns over two walk
+        # frames, or about 6.5 columns from gather to push-off at a gallop.
+        frame_distance = (6.5 if running else 2.5) * self.scale_factor
+        self._gait_phase = (self._gait_phase + distance / frame_distance) % 4
+
     def _current_frame_name(self) -> str:
         t = self._anim_time
         if self.state == PetState.IDLE:
@@ -3136,25 +3171,15 @@ class PetWidget(QWidget):
                 return "idle_look_1" if int(t * 1.2) % 2 == 0 else "idle_look_2"
             return f"idle_{(int(t * 1.4) % 3) + 1}"
         if self.state == PetState.WALK:
-            return f"walk_{(int(t * 6.5) % 4) + 1}"
-        if self.state in (
-            PetState.CHASE,
-            PetState.WALK_TO_FOOD,
-            PetState.WALK_TO_GIFT,
-            PetState.PLAY_YARN,
-            PetState.PLAY_WAND,
-            PetState.CHASE_BUTTERFLY,
-            PetState.CHASE_PLANE,
-            PetState.CHASE_BUBBLE,
-            PetState.FETCH_BALL,
-        ):
+            return f"walk_{int(self._gait_phase) + 1}"
+        if self.state in _PURSUIT_STATES:
             if self.state in (PetState.CHASE_BUTTERFLY, PetState.WALK_TO_GIFT, PetState.CHASE_PLANE, PetState.CHASE_BUBBLE) and self.state_elapsed < 0.5:
                 return "star_eyes"
-            if abs(self.vx) > 150.0:
-                return f"run_{(int(t * 8.5) % 4) + 1}"
+            if self._is_running():
+                return f"run_{int(self._gait_phase) + 1}"
             if self.state == PetState.FETCH_BALL:
                 return "star_eyes" if int(t * 1.4) % 3 == 0 else "sit_1"
-            return "star_eyes" if self.state == PetState.CHASE_BUTTERFLY else f"walk_{(int(t * 6.5) % 4) + 1}"
+            return "star_eyes" if self.state == PetState.CHASE_BUTTERFLY else f"walk_{int(self._gait_phase) + 1}"
         if self.state == PetState.KNEAD:
             return "knead_1" if int(t * 2.6) % 2 == 0 else "knead_2"
         if self.state == PetState.CATNIP:
@@ -3233,7 +3258,7 @@ class PetWidget(QWidget):
         if self.state == PetState.TRICK:
             if self._trick_kind == "flip":
                 return "jump_up"
-            return f"run_{(int(t * 14.0) % 4) + 1}"
+            return f"run_{int(self._gait_phase) + 1}"
         return "idle_1"
 
     def paintEvent(self, _event) -> None:
@@ -3250,15 +3275,8 @@ class PetWidget(QWidget):
             else (math.sin(self._anim_time * 36.0) * 0.45 if self._hover_snuggling else 0.0)
         )
         hop_dy = 0.0
-        if self.state in (
-            PetState.WALK,
-            PetState.CHASE,
-            PetState.WALK_TO_FOOD,
-            PetState.WALK_TO_GIFT,
-            PetState.PLAY_YARN,
-            PetState.PLAY_WAND,
-            PetState.TAIL_CHASE,
-        ) and abs(self.vx) > 20.0:
+        # Walk and run already animate lift and foot contact in the pixel art.
+        if self.state == PetState.TAIL_CHASE and abs(self.vx) > 20.0:
             freq = 12.0 if abs(self.vx) > 150.0 else 7.5
             hop_dy = -abs(math.sin(self._anim_time * freq)) * 2.5
 
