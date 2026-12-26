@@ -31,6 +31,10 @@ MEOW_ANNOYED: tuple[str, ...] = (
     "meow_annoyed_2",
     "meow_annoyed_3",
 )
+MEOW_TOSS: tuple[str, ...] = (
+    "meow_toss_1",
+    "meow_toss_2",
+)
 
 
 def _write_wav(path: Path, samples: list[float]) -> None:
@@ -273,6 +277,21 @@ def _build_generators() -> dict[str, object]:
             [(0.0, 840), (0.32, 1380), (1.0, 740)],
             [(0.0, 2250), (0.36, 2750), (1.0, 1620)],
             amp=0.41, attack=0.016, release=0.058, rasp_hz=34.0, rasp_depth=0.24, bright=0.56,
+        ),
+        # Surprised rising-swooping meows (tossing / throwing the cat)
+        "meow_toss_1": lambda: _gen_meow(
+            0.32,
+            [(0.0, 660), (0.38, 1080), (0.78, 920), (1.0, 780)],
+            [(0.0, 700), (0.40, 1460), (1.0, 960)],
+            [(0.0, 2100), (0.42, 2900), (1.0, 2050)],
+            amp=0.39, attack=0.022, release=0.085, vibrato_hz=7.5, vibrato_depth=0.022, bright=0.50,
+        ),
+        "meow_toss_2": lambda: _gen_meow(
+            0.28,
+            [(0.0, 740), (0.34, 1160), (0.75, 980), (1.0, 820)],
+            [(0.0, 760), (0.36, 1540), (1.0, 1020)],
+            [(0.0, 2200), (0.38, 3020), (1.0, 2150)],
+            amp=0.39, attack=0.018, release=0.075, vibrato_hz=8.2, vibrato_depth=0.020, bright=0.52,
         ),
     }
 

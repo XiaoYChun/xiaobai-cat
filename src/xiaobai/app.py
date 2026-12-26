@@ -161,9 +161,9 @@ def main() -> int:
 
     act_toggle.triggered.connect(toggle_visible)
     act_play.toggled.connect(lambda checked: (pet.show(), pet.toggle_play_mode(checked)))
-    act_window.triggered.connect(lambda: (pet.show(), pet.attach_to_window(None)))
+    act_window.triggered.connect(lambda: (pet.show(), pet.attach_to_window(None, user_initiated=True)))
     act_bottom.triggered.connect(lambda: (pet.show(), pet.return_to_taskbar()))
-    act_event.triggered.connect(lambda: (pet.show(), pet.trigger_random_event(None)))
+    act_event.triggered.connect(lambda: (pet.show(), pet.trigger_random_event(None, user_initiated=True)))
     act_wand.toggled.connect(lambda checked: (pet.show(), pet.toggle_manual_wand(checked)))
     act_plane.triggered.connect(lambda: (pet.show(), pet.spawn_paper_plane()))
     act_fish.triggered.connect(lambda: (pet.show(), pet.spawn_food("fish")))

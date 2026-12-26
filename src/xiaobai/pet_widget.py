@@ -25,7 +25,7 @@ from PySide6.QtWidgets import QMenu, QWidget
 
 from .desktop_sensor import ActivitySnapshot, DesktopSensor, WindowInfo
 from .particles import ParticleSystem
-from .sound_fx import MEOW_ANNOYED, MEOW_PLAY, MEOW_SOFT, SoundBank
+from .sound_fx import MEOW_ANNOYED, MEOW_PLAY, MEOW_SOFT, MEOW_TOSS, SoundBank
 from .sprites import ACCESSORIES, PIN_PROPS, SKINS, SpriteCache
 from .world_props import (
     ButterflyWidget,
@@ -292,6 +292,7 @@ class PetWidget(QWidget):
         self._clip_emote_cooldown = 0.0
         self._break_remind_cooldown = 0.0
         self._gesture_hop_cooldown = 0.0
+        self._toy_sound_active = False
         self._cursor_near_time = 0.0
         self._dizzy_cooldown = 0.0
         self._zigzag_cooldown = 0.0
@@ -390,7 +391,6 @@ class PetWidget(QWidget):
             self._chain_nap = False
             self._break_chain_tea = False
             self._enter_state(PetState.STRETCH, 2.5)
-            self.sounds.play("stretch")
             self.particles.spawn_sparkle(self._canvas_w / 2.0, self._sprite_rect().top() + 8, 6)
             self.emote("(*^ω^*) ☀", 2.8)
     @property
@@ -495,6 +495,7 @@ class PetWidget(QWidget):
         self.vy = 0.0
         self.spin_angle = 0.0
         self._enter_state(PetState.FALLING, 1.0)
+        self.sounds.play("pop", cooldown=0.25, volume_scale=0.85)
         self.emote("(=^･ω･^=)", 1.6)
 
     def move_to_center(self) -> None:
@@ -508,12 +509,14 @@ class PetWidget(QWidget):
         self._enter_state(PetState.IDLE, 2.0)
         self.move(int(self.pos_x), int(self.pos_y))
         self.particles.spawn_sparkle(self._canvas_w / 2.0, self._sprite_rect().center().y(), 8)
+        self.sounds.play("pop", cooldown=0.25, volume_scale=0.85)
         self.emote("✧(｡･ω･｡)✧", 2.0)
 
     def set_pin_style(self, style: str) -> None:
         if style in PIN_PROPS:
             self.pin_style = style
             self.particles.spawn_sparkle(self._canvas_w / 2.0, self._sprite_rect().center().y(), 6)
+            self.sounds.play("pop", cooldown=0.25, volume_scale=0.85)
             self.emote("(｡•̀ᴗ-)✧", 1.8)
             self.settings_changed.emit()
             self.update()
@@ -528,9 +531,12 @@ class PetWidget(QWidget):
         self._use_cushion = False
         self._enter_state(PetState.PERCH, 9999.0)
         self.particles.spawn_sparkle(self._canvas_w / 2.0, self._sprite_rect().center().y(), 6)
+        self.sounds.play("chime")
         self.emote("(=^･ω･^=) ♪", 2.0)
 
-    def attach_to_window(self, win: WindowInfo | None = None) -> bool:
+    def attach_to_window(
+        self, win: WindowInfo | None = None, user_initiated: bool = False
+    ) -> bool:
         """Climb onto the active window top edge, or peek from its vertical edge if maximized."""
         if win is None:
             fg = self._last_snapshot.foreground
@@ -561,6 +567,8 @@ class PetWidget(QWidget):
             self._enter_state(PetState.PERCH, self.rng.uniform(120.0, 240.0))
             self.move(int(self.pos_x), int(self.pos_y))
             self.particles.spawn_sparkle(self._canvas_w / 2.0, self._sprite_rect().center().y(), 6)
+            if user_initiated:
+                self.sounds.play("pop", cooldown=0.25, volume_scale=0.85)
             self.emote("|ω･)ﾉ", 2.0)
             return True
 
@@ -583,6 +591,8 @@ class PetWidget(QWidget):
         self._enter_state(PetState.EDGE_PEEK, self.rng.uniform(120.0, 240.0))
         self.move(int(self.pos_x), int(self.pos_y))
         self.particles.spawn_sparkle(self._canvas_w / 2.0, self._sprite_rect().center().y(), 5)
+        if user_initiated:
+            self.sounds.play("pop", cooldown=0.25, volume_scale=0.85)
         self.emote("|ω･)", 2.2, style="thought")
         return True
 
@@ -621,6 +631,7 @@ class PetWidget(QWidget):
         if acc in ACCESSORIES:
             self.accessory = acc
             self.particles.spawn_sparkle(self._canvas_w / 2.0, self._sprite_rect().top() + 8, 5)
+            self.sounds.play("pop", cooldown=0.25, volume_scale=0.85)
             self.emote("(｡•̀ᴗ-)✧", 1.9)
             self.settings_changed.emit()
             self.update()
@@ -655,6 +666,7 @@ class PetWidget(QWidget):
         else:
             if self.active_wand is not None and self.active_wand.manual_mode:
                 self.clear_wand()
+            self.sounds.play("pop", cooldown=0.25, volume_scale=0.8)
             if self.state == PetState.PLAY_WAND:
                 self._enter_state(PetState.IDLE, 45.0)
                 self.emote("(・ω・)?", 1.8, style="thought")
@@ -682,6 +694,7 @@ class PetWidget(QWidget):
             self.clear_paper_plane()
             self.clear_yarn()
             self.clear_butterfly()
+            self.sounds.play("pop", cooldown=0.25, volume_scale=0.8)
             self.emote("(・ω・)", 1.5)
         self.settings_changed.emit()
 
@@ -699,8 +712,9 @@ class PetWidget(QWidget):
         elif toy == "box":
             self.trigger_random_event("box")
 
-    def spawn_paper_plane(self) -> None:
+    def spawn_paper_plane(self, user_initiated: bool = True) -> None:
         self.clear_paper_plane()
+        self._toy_sound_active = user_initiated
         if self.surface_mode == "window_side":
             self._detach_surface()
         floor_y = self._current_surface_bottom_y()
@@ -712,11 +726,12 @@ class PetWidget(QWidget):
             self._plane_bats_left = self.rng.randint(3, 5)
             self._pounce_cooldown = 0.8
             self._enter_state(PetState.CHASE_PLANE, 14.5)
-            self.sounds.play("chime")
+            if user_initiated:
+                self.sounds.play("chime")
             self.particles.spawn_exclaim(self._canvas_w / 2.0, self._sprite_rect().top() - 8)
             self.emote("(*°▽°*) ✧", 2.0)
 
-    def trigger_break_reminder(self) -> None:
+    def trigger_break_reminder(self, user_initiated: bool = False) -> None:
         if self.state in (PetState.DRAGGED, PetState.FALLING):
             return
         if self.surface_mode == "window_side":
@@ -728,7 +743,8 @@ class PetWidget(QWidget):
         self._chain_nap = False
         self._break_chain_tea = True
         self._enter_state(PetState.STRETCH, 2.6)
-        self.sounds.play("stretch")
+        if user_initiated:
+            self.sounds.play("stretch")
         self.particles.spawn_sparkle(self._canvas_w / 2.0, self._sprite_rect().top() + 8, 5)
         self.emote("(´〜｀*) ☕", 3.4, style="thought")
 
@@ -758,28 +774,35 @@ class PetWidget(QWidget):
         self.spin_angle = 0.0
         if action == "groom":
             self._enter_state(PetState.GROOM, self.rng.uniform(3.6, 5.2))
+            self.sounds.play("pop", cooldown=0.25, volume_scale=0.85)
             self.emote("(*^ω^*) ♪", 2.0)
         elif action == "stretch":
             self._chain_nap = False
             self._enter_state(PetState.STRETCH, 2.2)
+            self.sounds.play("stretch")
             self.emote("〜(￣▽￣〜)", 2.0)
         elif action == "yawn":
             self._chain_nap = False
             self._enter_state(PetState.YAWN, 1.55)
+            self.sounds.play("pop", cooldown=0.25, volume_scale=0.85)
             self.emote("(´〜｀*)", 1.9, style="thought")
         elif action == "typing":
             self._start_typing_session()
+            self.sounds.play("pop", cooldown=0.25, volume_scale=0.85)
         elif action == "reading":
             self._enter_state(PetState.READING, self.rng.uniform(120.0, 240.0))
             self._page_sparkle_timer = 1.8
+            self.sounds.play("pop", cooldown=0.25, volume_scale=0.85)
             self.emote("φ(．．)", 2.2, style="thought")
         elif action == "tea":
             self._enter_state(PetState.TEA_TIME, self.rng.uniform(120.0, 210.0))
             self._steam_timer = 0.1
+            self.sounds.play("pop", cooldown=0.25, volume_scale=0.85)
             self.emote("(*¯︶¯*)", 2.2, style="thought")
         elif action == "loaf":
             self._use_cushion = True
             self._enter_state(PetState.LOAF, self.rng.uniform(120.0, 240.0))
+            self.sounds.play("purr")
             self.emote("(u_u)", 2.0, style="thought")
         elif action == "chin":
             self._enter_state(PetState.CHIN_SCRATCH, 2.8)
@@ -790,22 +813,27 @@ class PetWidget(QWidget):
             self._enter_state(PetState.MUSIC_DANCE, 45.0)
             self._music_note_timer = 0.2
             self._music_stop_timer = 0.0
+            self.sounds.play("pop", cooldown=0.25, volume_scale=0.85)
             self.emote("(ﾉ´ヮ`)ﾉ*:･ﾟ ♪", 2.4)
         elif action == "break":
-            self.trigger_break_reminder()
+            self.trigger_break_reminder(user_initiated=True)
         elif action == "perch":
             self._enter_state(PetState.PERCH, 8.0)
+            self.sounds.play("pop", cooldown=0.25, volume_scale=0.85)
             self.emote("(=^･ω･^=)", 1.8)
         elif action == "box":
             self._box_hovering = False
             self._enter_state(PetState.BOX, 12.0)
+            self.sounds.play_random(MEOW_PLAY, cooldown=0.22, volume_scale=0.95)
             self.particles.spawn_sparkle(self._canvas_w / 2.0, self._sprite_rect().center().y(), 5)
             self.emote("|ω･)ﾉ", 2.4, style="thought")
         elif action == "trick":
+            self.sounds.play_random(MEOW_PLAY, cooldown=0.20, volume_scale=1.0)
             self.trigger_trick()
         elif action == "sleep":
             self._use_cushion = True
             self._enter_state(PetState.SLEEP, self.rng.uniform(180.0, 360.0))
+            self.sounds.play("purr")
             self.emote("(－ω－) zzZ", 2.4, style="thought")
         elif action == "parachute":
             self._detach_surface()
@@ -820,6 +848,7 @@ class PetWidget(QWidget):
             self._enter_state(PetState.FALLING, 12.0)
             self.move(int(self.pos_x), int(self.pos_y))
             self.particles.spawn_sparkle(self._canvas_w / 2.0, self._sprite_rect().top(), 6)
+            self.sounds.play_random(MEOW_PLAY, cooldown=0.22, volume_scale=0.95)
             self.emote("(=^･ω･^=) ♪", 2.6)
 
     def _start_typing_session(self) -> None:
@@ -864,9 +893,12 @@ class PetWidget(QWidget):
             self._enter_state(PetState.WALK_TO_FOOD, 8.0)
             self.facing_left = target_x < cx
             self.particles.spawn_exclaim(self._canvas_w / 2.0, self._sprite_rect().top() - 8)
+            self.sounds.play_random(MEOW_PLAY, cooldown=0.22, volume_scale=1.0)
             self.emote("(★ω★)!", 1.8)
 
-    def trigger_random_event(self, event_name: str | None = None) -> None:
+    def trigger_random_event(
+        self, event_name: str | None = None, user_initiated: bool = True
+    ) -> None:
         if self.state in (PetState.DRAGGED, PetState.FALLING):
             return
         if event_name is None:
@@ -874,6 +906,7 @@ class PetWidget(QWidget):
             event_name = self.rng.choice(candidates)
         self._last_event_name = event_name
         self._event_cooldown = self.rng.uniform(180.0, 320.0)
+        self._toy_sound_active = user_initiated
 
         if self.surface_mode == "window_side" and event_name != "meteor":
             self._detach_surface()
@@ -891,6 +924,8 @@ class PetWidget(QWidget):
             self._enter_state(PetState.CHASE_BUTTERFLY, 12.0)
             self._pounce_cooldown = 1.1
             self.particles.spawn_exclaim(self._canvas_w / 2.0, self._sprite_rect().top() - 8)
+            if user_initiated:
+                self.sounds.play("chime")
             self.emote("(★ω★)", 2.2)
 
         elif event_name == "yarn":
@@ -904,10 +939,12 @@ class PetWidget(QWidget):
             self._yarn_bats_left = self.rng.randint(3, 5)
             self._enter_state(PetState.PLAY_YARN, 14.0)
             self.particles.spawn_exclaim(self._canvas_w / 2.0, self._sprite_rect().top() - 8)
+            if user_initiated:
+                self.sounds.play("chime")
             self.emote("✧(ˊᗜˋ*)!", 2.0)
 
         elif event_name == "plane":
-            self.spawn_paper_plane()
+            self.spawn_paper_plane(user_initiated=user_initiated)
 
         elif event_name == "box":
             self.pos_y = self._current_floor_y()
@@ -916,6 +953,8 @@ class PetWidget(QWidget):
             self._box_hovering = False
             self._enter_state(PetState.BOX, self.rng.uniform(10.0, 15.0))
             self.particles.spawn_sparkle(self._canvas_w / 2.0, self._sprite_rect().center().y(), 7)
+            if user_initiated:
+                self.sounds.play_random(MEOW_PLAY, cooldown=0.22, volume_scale=0.95)
             self.emote("|ω･)ﾉ", 2.6, style="thought")
 
         elif event_name == "gift":
@@ -928,6 +967,8 @@ class PetWidget(QWidget):
             self.pos_y = self._current_floor_y()
             self._enter_state(PetState.WALK_TO_GIFT, 14.0)
             self.particles.spawn_sparkle(self._canvas_w / 2.0, self._sprite_rect().top(), 6)
+            if user_initiated:
+                self.sounds.play("chime")
             self.emote("(★ω★) ✧", 2.4)
 
         elif event_name == "wand":
@@ -947,6 +988,8 @@ class PetWidget(QWidget):
             self._pounce_cooldown = 1.0
             self._enter_state(PetState.PLAY_WAND, 12.0)
             self.particles.spawn_exclaim(self._canvas_w / 2.0, self._sprite_rect().top() - 8)
+            if user_initiated:
+                self.sounds.play("chime")
             self.emote("(ΦωΦ)", 2.0)
 
         elif event_name == "meteor":
@@ -955,6 +998,8 @@ class PetWidget(QWidget):
             self._meteor_waves = 5
             self._meteor_timer = 0.05
             self._enter_state(PetState.SIT, 5.2)
+            if user_initiated:
+                self.sounds.play("chime")
             self.emote("(*°▽°*) ✧", 3.0)
 
         elif event_name == "nap_chain":
@@ -1142,7 +1187,7 @@ class PetWidget(QWidget):
             self._window_visit_cooldown -= dt
             if self._window_visit_cooldown <= 0.0:
                 self._window_visit_cooldown = self.rng.uniform(180.0, 300.0)
-                self.attach_to_window(snap.foreground)
+                self.attach_to_window(snap.foreground, user_initiated=False)
 
         # Auto random event director
         if (
@@ -1159,7 +1204,7 @@ class PetWidget(QWidget):
         ):
             self._event_cooldown -= dt
             if self._event_cooldown <= 0.0:
-                self.trigger_random_event()
+                self.trigger_random_event(None, user_initiated=False)
 
         # Blinking
         if self.state in (PetState.IDLE, PetState.SIT):
@@ -1337,7 +1382,7 @@ class PetWidget(QWidget):
             if snap.mouse_gesture == "circle" and self._dizzy_cooldown <= 0.0:
                 self._dizzy_cooldown = 18.0
                 self._enter_state(PetState.DIZZY, 2.6)
-                self.sounds.play("pop")
+                self.sounds.play_random(MEOW_ANNOYED, cooldown=0.25, volume_scale=1.05)
                 self.emote("(@_@)", 2.3)
                 return
             if (
@@ -1350,7 +1395,7 @@ class PetWidget(QWidget):
                 self._pounce_target_x = float(cursor.x())
                 self.facing_left = cursor.x() < self._center_screen_x()
                 self._enter_state(PetState.CHASE, 2.8)
-                self.sounds.play("pop")
+                self.sounds.play_random(MEOW_PLAY, cooldown=0.25, volume_scale=1.0)
                 self.emote("(ΦωΦ)", 1.6)
                 return
             if (
@@ -1365,11 +1410,11 @@ class PetWidget(QWidget):
                 self.squash_y = 1.16
                 self._enter_state(PetState.FALLING, 0.8)
                 self.particles.spawn_sparkle(self._canvas_w / 2.0, self._sprite_rect().top(), 4)
-                self.sounds.play("pop")
+                self.sounds.play("pop", cooldown=0.25)
                 self.emote("(*^ω^*)", 1.6)
                 return
 
-        # 3. Anonymous clipboard copy/paste burst reaction (counter only, zero content!)
+        # 3. Anonymous clipboard copy/paste burst reaction (passive background -> silent!)
         if (
             snap.clipboard_burst
             and self._clip_emote_cooldown <= 0.0
@@ -1382,7 +1427,6 @@ class PetWidget(QWidget):
                 self.sprite_cache.get_prop_pixmap("emote_scissors", 3),
             )
             self.particles.spawn_sparkle(self._canvas_w / 2.0, self._sprite_rect().top() + 10, 4)
-            self.sounds.play("pop")
             self.emote("(=^･ω･^=)ﾉ", 2.0, style="thought")
 
         # 4. System audio / music vibe dancing (peak level only, no recording!)
@@ -1442,6 +1486,7 @@ class PetWidget(QWidget):
                     self._whirl_sustain = 0.0
                     self._dizzy_cooldown = 18.0
                     self._enter_state(PetState.DIZZY, 2.6)
+                    self.sounds.play_random(MEOW_ANNOYED, cooldown=0.25, volume_scale=1.05)
                     self.emote("(@_@)", 2.3)
         else:
             self._whirl_sustain = max(0.0, self._whirl_sustain - dt * 1.1)
@@ -1752,7 +1797,8 @@ class PetWidget(QWidget):
                     self._wand_swats += 1
                     self.particles.spawn_sparkle(self._canvas_w / 2.0, self._sprite_rect().top(), 7)
                     self.mood = min(100.0, self.mood + 6.0)
-                    self.sounds.play("pop")
+                    if self.manual_wand_enabled or self._toy_sound_active:
+                        self.sounds.play("pop")
                     self.emote("(≧◡≦) ♪", 1.5)
 
             if self.active_paper_plane is not None and self._pounce_target == "plane":
@@ -1766,7 +1812,8 @@ class PetWidget(QWidget):
                     self._plane_bats_left -= 1
                     self.particles.spawn_sparkle(self._canvas_w / 2.0, self._sprite_rect().top(), 7)
                     self.mood = min(100.0, self.mood + 5.0)
-                    self.sounds.play("pop")
+                    if self._toy_sound_active:
+                        self.sounds.play("pop")
                     self.emote("ヽ(>∀<☆)ノ", 1.5)
 
             if self.pos_y >= floor_y and self.vy >= 0.0:
@@ -2038,6 +2085,7 @@ class PetWidget(QWidget):
                     self.fullness = min(100.0, self.fullness + 25.0)
                     self.mood = min(100.0, self.mood + 15.0)
                     self.particles.spawn_heart(self._canvas_w / 2.0, self._sprite_rect().top())
+                    self.sounds.play_random(MEOW_SOFT, cooldown=0.30, volume_scale=0.92)
                     self.emote("(๑´ڡ`๑) ♡", 2.4)
                     self._enter_state(PetState.HAPPY, 1.6)
                     return
@@ -2734,6 +2782,7 @@ class PetWidget(QWidget):
                 self.vy = 0.0
                 self.spin_angle = 0.0
                 self._enter_state(PetState.DRAGGED, 1.0)
+                self.sounds.play_random(MEOW_PLAY, cooldown=0.25, volume_scale=0.95)
                 self.emote(self.rng.choice(GRAB_EMOTES), 1.8)
             else:
                 event.accept()
@@ -2818,6 +2867,7 @@ class PetWidget(QWidget):
                 self._tail_flick_cooldown = 3.2
                 self._idle_variant = "look"
                 self.particles.spawn_sparkle(pos.x(), pos.y(), 2)
+                self.sounds.play("pop", cooldown=0.4, volume_scale=0.75)
                 self.emote("(・ω・)?", 1.3, style="thought")
             self.setCursor(Qt.OpenHandCursor)
             if self._pet_last_pos is not None:
@@ -2829,6 +2879,10 @@ class PetWidget(QWidget):
                 self.mood = min(100.0, self.mood + 10.0)
                 self._enter_state(PetState.HAPPY, 1.9)
                 self._heart_timer = 0.05
+                if self.rng.random() < 0.55:
+                    self.sounds.play("purr")
+                else:
+                    self.sounds.play_random(MEOW_SOFT, cooldown=0.30, volume_scale=0.92)
                 self.emote(self.rng.choice(PET_EMOTES), 2.1)
         else:
             self.unsetCursor()
@@ -2901,6 +2955,10 @@ class PetWidget(QWidget):
                 if abs(self.vx) > 40:
                     self.facing_left = self.vx < 0
                 if self.pos_y < self._taskbar_window_y() - 4 or abs(self.vy) > 120:
+                    if speed > 420.0 or self.vy < -180.0:
+                        self.sounds.play_random(MEOW_TOSS, cooldown=0.20, volume_scale=1.08)
+                    elif self.pos_y < self._taskbar_window_y() - 25:
+                        self.sounds.play_random(MEOW_SOFT, cooldown=0.25, volume_scale=0.90)
                     self._enter_state(PetState.FALLING, 1.0)
                 elif self._shake_energy >= 3.2:
                     self._shake_energy = 0.0
@@ -2912,6 +2970,7 @@ class PetWidget(QWidget):
                         self._sprite_rect().top() + 8,
                         self.sprite_cache.get_prop_pixmap("emote_anger", 3),
                     )
+                    self.sounds.play_random(MEOW_ANNOYED, cooldown=0.20, volume_scale=1.10)
                     self._enter_state(PetState.DIZZY, 2.7)
                     self.emote("(@_@)", 2.5)
                 else:
@@ -2950,15 +3009,31 @@ class PetWidget(QWidget):
 
         event_menu = menu.addMenu("✨ 触发随机事件")
         event_menu.setStyleSheet(MENU_STYLE)
-        event_menu.addAction("🎲 随机抽一个").triggered.connect(lambda: self.trigger_random_event(None))
+        event_menu.addAction("🎲 随机抽一个").triggered.connect(
+            lambda: self.trigger_random_event(None, user_initiated=True)
+        )
         event_menu.addSeparator()
-        event_menu.addAction("🦋 蝴蝶飞过").triggered.connect(lambda: self.trigger_random_event("butterfly"))
-        event_menu.addAction("🧶 毛线球滚过").triggered.connect(lambda: self.trigger_random_event("yarn"))
-        event_menu.addAction("✈️ 放飞纸飞机").triggered.connect(lambda: self.spawn_paper_plane())
-        event_menu.addAction("📦 神秘快递纸箱").triggered.connect(lambda: self.trigger_random_event("box"))
-        event_menu.addAction("🎁 圣诞空投礼盒").triggered.connect(lambda: self.trigger_random_event("gift"))
-        event_menu.addAction("🪶 神秘逗猫棒").triggered.connect(lambda: self.trigger_random_event("wand"))
-        event_menu.addAction("🌠 流星许愿时刻").triggered.connect(lambda: self.trigger_random_event("meteor"))
+        event_menu.addAction("🦋 蝴蝶飞过").triggered.connect(
+            lambda: self.trigger_random_event("butterfly", user_initiated=True)
+        )
+        event_menu.addAction("🧶 毛线球滚过").triggered.connect(
+            lambda: self.trigger_random_event("yarn", user_initiated=True)
+        )
+        event_menu.addAction("✈️ 放飞纸飞机").triggered.connect(
+            lambda: self.spawn_paper_plane(user_initiated=True)
+        )
+        event_menu.addAction("📦 神秘快递纸箱").triggered.connect(
+            lambda: self.trigger_random_event("box", user_initiated=True)
+        )
+        event_menu.addAction("🎁 圣诞空投礼盒").triggered.connect(
+            lambda: self.trigger_random_event("gift", user_initiated=True)
+        )
+        event_menu.addAction("🪶 神秘逗猫棒").triggered.connect(
+            lambda: self.trigger_random_event("wand", user_initiated=True)
+        )
+        event_menu.addAction("🌠 流星许愿时刻").triggered.connect(
+            lambda: self.trigger_random_event("meteor", user_initiated=True)
+        )
 
         act_menu = menu.addMenu("🎭 指定动作")
         act_menu.setStyleSheet(MENU_STYLE)
@@ -2979,7 +3054,9 @@ class PetWidget(QWidget):
 
         pos_menu = menu.addMenu("🪟 位置与停靠")
         pos_menu.setStyleSheet(MENU_STYLE)
-        pos_menu.addAction("🪟 爬到活跃窗口").triggered.connect(lambda: self.attach_to_window(None))
+        pos_menu.addAction("🪟 爬到活跃窗口").triggered.connect(
+            lambda: self.attach_to_window(None, user_initiated=True)
+        )
         pos_menu.addAction("📌 停靠在当前位置").triggered.connect(self.pin_current_position)
         pin_menu = pos_menu.addMenu("☁️ 悬空停靠道具")
         pin_menu.setStyleSheet(MENU_STYLE)
