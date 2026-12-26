@@ -25,7 +25,7 @@ from PySide6.QtWidgets import QMenu, QWidget
 
 from .desktop_sensor import ActivitySnapshot, DesktopSensor, WindowInfo
 from .particles import ParticleSystem
-from .sound_fx import MEOW_ANNOYED, MEOW_PLAY, MEOW_SOFT, MEOW_TOSS, SoundBank
+from .sound_fx import MEOW_ANNOYED, MEOW_BONK, MEOW_DIZZY, MEOW_PLAY, MEOW_SOFT, MEOW_TOSS, SoundBank
 from .sprites import ACCESSORIES, PIN_PROPS, SKINS, SpriteCache
 from .world_props import (
     ButterflyWidget,
@@ -293,6 +293,7 @@ class PetWidget(QWidget):
         self._break_remind_cooldown = 0.0
         self._gesture_hop_cooldown = 0.0
         self._toy_sound_active = False
+        self._thrown_by_user = False
         self._cursor_near_time = 0.0
         self._dizzy_cooldown = 0.0
         self._zigzag_cooldown = 0.0
@@ -1382,7 +1383,7 @@ class PetWidget(QWidget):
             if snap.mouse_gesture == "circle" and self._dizzy_cooldown <= 0.0:
                 self._dizzy_cooldown = 18.0
                 self._enter_state(PetState.DIZZY, 2.6)
-                self.sounds.play_random(MEOW_ANNOYED, cooldown=0.25, volume_scale=1.05)
+                self.sounds.play_random(MEOW_DIZZY, cooldown=0.25, volume_scale=1.08)
                 self.emote("(@_@)", 2.3)
                 return
             if (
@@ -1486,7 +1487,7 @@ class PetWidget(QWidget):
                     self._whirl_sustain = 0.0
                     self._dizzy_cooldown = 18.0
                     self._enter_state(PetState.DIZZY, 2.6)
-                    self.sounds.play_random(MEOW_ANNOYED, cooldown=0.25, volume_scale=1.05)
+                    self.sounds.play_random(MEOW_DIZZY, cooldown=0.25, volume_scale=1.08)
                     self.emote("(@_@)", 2.3)
         else:
             self._whirl_sustain = max(0.0, self._whirl_sustain - dt * 1.1)
@@ -1578,6 +1579,7 @@ class PetWidget(QWidget):
                             self._fall_spin_speed = 0.0
                             self.spin_angle = 0.0
                             self.pendulum_angle = 0.0
+                            self._thrown_by_user = False
                             self.surface_mode = "window_top"
                             self.perched_hwnd = win.hwnd
                             self.pinned_pos = None
@@ -1600,9 +1602,11 @@ class PetWidget(QWidget):
             scr_min_x = float(avail.left()) - half_diff
             scr_max_x = float(avail.right()) - (self._canvas_w + self._sprite_px) / 2.0
             wall_hit = False
+            bounced_wall = False
             if self.pos_x < scr_min_x:
                 self.pos_x = scr_min_x
                 wall_hit = abs(self.vx) > 900.0
+                bounced_wall = abs(self.vx) > 80.0
                 self.vx = abs(self.vx) * 0.65
                 self.facing_left = False
                 self.squash_x = 0.78
@@ -1612,22 +1616,29 @@ class PetWidget(QWidget):
             elif self.pos_x > scr_max_x:
                 self.pos_x = scr_max_x
                 wall_hit = abs(self.vx) > 900.0
+                bounced_wall = abs(self.vx) > 80.0
                 self.vx = -abs(self.vx) * 0.65
                 self.facing_left = True
                 self.squash_x = 0.78
                 self.squash_y = 1.24
                 if abs(self._fall_spin_speed) > 10.0:
                     self._fall_spin_speed = -self._fall_spin_speed * 0.85
+            if bounced_wall and self._thrown_by_user:
+                self.sounds.play_random(MEOW_BONK, cooldown=0.16, volume_scale=1.08)
             if wall_hit:
                 self._shake_energy = max(self._shake_energy, 3.6)
 
             if self.pos_y < avail.top() - 20:
                 self.pos_y = float(avail.top() - 20)
+                if abs(self.vy) > 100.0 and self._thrown_by_user:
+                    self.sounds.play_random(MEOW_BONK, cooldown=0.16, volume_scale=1.05)
                 self.vy = abs(self.vy) * 0.4
 
             taskbar_y = self._taskbar_window_y()
             if self.pos_y >= taskbar_y:
                 was_chute = self._parachute_open
+                was_thrown = self._thrown_by_user
+                self._thrown_by_user = False
                 spun_hard = abs(self._fall_spin_speed) > 420.0
                 self._parachute_open = False
                 self._parachute_checked = False
@@ -1655,10 +1666,14 @@ class PetWidget(QWidget):
                         self._sprite_rect().top() + 8,
                         self.sprite_cache.get_prop_pixmap("emote_anger", 3),
                     )
+                    if was_thrown:
+                        self.sounds.play_random(MEOW_DIZZY, cooldown=0.25, volume_scale=1.08)
                     self._enter_state(PetState.DIZZY, 2.7)
                     self.emote("(@_@)", 2.5)
                 else:
                     if impact > 900.0 and not was_chute:
+                        if was_thrown:
+                            self.sounds.play_random(MEOW_BONK, cooldown=0.18, volume_scale=1.0)
                         self.emote("(;° ロ°)", 1.8)
                     self._enter_state(PetState.IDLE, 1.6)
             return
@@ -2777,6 +2792,7 @@ class PetWidget(QWidget):
             if (gpos - self._drag_start_global).manhattanLength() > 6:
                 self._dragging = True
                 self._drag_moved = True
+                self._thrown_by_user = False
                 self._detach_surface()
                 self.vx = 0.0
                 self.vy = 0.0
@@ -2955,6 +2971,7 @@ class PetWidget(QWidget):
                 if abs(self.vx) > 40:
                     self.facing_left = self.vx < 0
                 if self.pos_y < self._taskbar_window_y() - 4 or abs(self.vy) > 120:
+                    self._thrown_by_user = True
                     if speed > 420.0 or self.vy < -180.0:
                         self.sounds.play_random(MEOW_TOSS, cooldown=0.20, volume_scale=1.08)
                     elif self.pos_y < self._taskbar_window_y() - 25:
@@ -2970,7 +2987,7 @@ class PetWidget(QWidget):
                         self._sprite_rect().top() + 8,
                         self.sprite_cache.get_prop_pixmap("emote_anger", 3),
                     )
-                    self.sounds.play_random(MEOW_ANNOYED, cooldown=0.20, volume_scale=1.10)
+                    self.sounds.play_random(MEOW_DIZZY, cooldown=0.25, volume_scale=1.08)
                     self._enter_state(PetState.DIZZY, 2.7)
                     self.emote("(@_@)", 2.5)
                 else:

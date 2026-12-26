@@ -1,4 +1,4 @@
-"""Soft synthesized sound effects & cadence-aware formant kitten meow voices."""
+"""Soft synthesized sound effects & varied multi-variant kitten voice groups."""
 
 from __future__ import annotations
 
@@ -14,7 +14,7 @@ from typing import Sequence
 _SAMPLE_RATE = 22050
 _SFX_DIR = Path(__file__).resolve().parents[2] / "assets" / "sfx"
 
-# Distinct meow voice groups (never repeat the same clip twice in a row)
+# Multi-variant voice & SFX groups (every single interaction avoids repeating one clip!)
 MEOW_SOFT: tuple[str, ...] = (
     "meow_soft_1",
     "meow_soft_2",
@@ -34,7 +34,42 @@ MEOW_ANNOYED: tuple[str, ...] = (
 MEOW_TOSS: tuple[str, ...] = (
     "meow_toss_1",
     "meow_toss_2",
+    "meow_toss_3",
 )
+MEOW_BONK: tuple[str, ...] = (
+    "meow_bonk_1",
+    "meow_bonk_2",
+    "meow_bonk_3",
+)
+MEOW_DIZZY: tuple[str, ...] = (
+    "meow_dizzy_1",
+    "meow_dizzy_2",
+    "meow_dizzy_3",
+)
+PURR_VOICES: tuple[str, ...] = ("purr_1", "purr_2", "purr_3")
+CHIME_SOUNDS: tuple[str, ...] = ("chime_1", "chime_2", "chime_3")
+POP_SOUNDS: tuple[str, ...] = ("pop_1", "pop_2", "pop_3")
+STRETCH_SOUNDS: tuple[str, ...] = ("stretch_1", "stretch_2")
+
+_ALIAS_GROUPS: dict[str, tuple[str, ...]] = {
+    "purr": PURR_VOICES,
+    "chime": CHIME_SOUNDS,
+    "pop": POP_SOUNDS,
+    "stretch": STRETCH_SOUNDS,
+}
+
+ALL_GROUPS: dict[str, tuple[str, ...]] = {
+    "MEOW_SOFT": MEOW_SOFT,
+    "MEOW_PLAY": MEOW_PLAY,
+    "MEOW_ANNOYED": MEOW_ANNOYED,
+    "MEOW_TOSS": MEOW_TOSS,
+    "MEOW_BONK": MEOW_BONK,
+    "MEOW_DIZZY": MEOW_DIZZY,
+    "PURR_VOICES": PURR_VOICES,
+    "CHIME_SOUNDS": CHIME_SOUNDS,
+    "POP_SOUNDS": POP_SOUNDS,
+    "STRETCH_SOUNDS": STRETCH_SOUNDS,
+}
 
 
 def _write_wav(path: Path, samples: list[float]) -> None:
@@ -93,7 +128,6 @@ def _gen_meow(
         u = t / max(1e-6, dur)
 
         f0 = _interp_curve(f0_pts, u)
-        # Subtle expressive pitch vibrato after onset
         if vibrato_depth > 0.0:
             f0 *= 1.0 + vibrato_depth * math.sin(2.0 * math.pi * vibrato_hz * t) * min(1.0, u * 3.0)
         if trill_hz > 0.0 and trill_depth > 0.0:
@@ -101,7 +135,6 @@ def _gen_meow(
 
         phase += 2.0 * math.pi * f0 / _SAMPLE_RATE
 
-        # Two smooth vowel formant centers (e.g. m -> i/ee -> a -> o/u)
         fmt1 = _interp_curve(f1_pts, u)
         fmt2 = _interp_curve(f2_pts, u)
 
@@ -112,12 +145,10 @@ def _gen_meow(
                 break
             g1 = math.exp(-((hf - fmt1) / 310.0) ** 2)
             g2 = math.exp(-((hf - fmt2) / 560.0) ** 2)
-            # Keep fundamental warm and let harmonics sculpt the meow vowel
             weight = (0.30 if h == 1 else 0.0) + 0.85 * g1 + bright * g2
             weight *= 1.0 / (h ** 0.42)
             sig += weight * math.sin(phase * h)
 
-        # Amplitude envelope with smooth nasal 'm' onset & gentle release
         if t < attack:
             env = math.sin(0.5 * math.pi * (t / max(1e-4, attack)))
         elif t > dur - release:
@@ -126,69 +157,124 @@ def _gen_meow(
         else:
             env = 1.0
 
-        # Gentle purr-trill modulation or snappy annoyed urgency flutter
         if trill_hz > 0.0 and trill_depth > 0.0:
             env *= 1.0 - trill_depth + trill_depth * (0.5 + 0.5 * math.sin(2.0 * math.pi * trill_hz * t))
         if rasp_hz > 0.0 and rasp_depth > 0.0:
             env *= 1.0 - rasp_depth + rasp_depth * (0.5 + 0.5 * math.sin(2.0 * math.pi * rasp_hz * t))
-            # Touch of odd-harmonic urgency grit
             sig = math.tanh(sig * 1.15) * 0.92
 
         val = sig * env
         max_abs = max(max_abs, abs(val))
         out.append(val)
 
-    # Normalize cleanly to target cozy peak level (never clipping)
     norm = (amp / max_abs) if max_abs > 1e-5 else 0.0
     return [v * norm for v in out]
 
 
-def _gen_purr() -> list[float]:
-    dur = 0.72
+def _gen_bonk(
+    dur: float,
+    thump_start: float,
+    thump_end: float,
+    f0_pts: Sequence[tuple[float, float]],
+    f1_pts: Sequence[tuple[float, float]],
+    f2_pts: Sequence[tuple[float, float]],
+    amp: float = 0.42,
+) -> list[float]:
+    """Soft rubbery wall-bonk thump + startled kitten 'nya!/oof!' chirp."""
+    chirp = _gen_meow(
+        dur, f0_pts, f1_pts, f2_pts,
+        amp=amp * 0.85, attack=0.012, release=0.065,
+        vibrato_hz=9.0, vibrato_depth=0.018, bright=0.52,
+    )
+    out: list[float] = []
+    thump_dur = 0.075
+    phase = 0.0
+    max_abs = 0.0
+    for i, cval in enumerate(chirp):
+        t = i / _SAMPLE_RATE
+        thump = 0.0
+        if t < thump_dur:
+            u = t / thump_dur
+            freq = thump_start + (thump_end - thump_start) * u
+            phase += 2.0 * math.pi * freq / _SAMPLE_RATE
+            env = (1.0 - u) ** 1.7 * min(1.0, t / 0.004)
+            thump = 0.55 * env * math.sin(phase)
+        val = cval + thump
+        max_abs = max(max_abs, abs(val))
+        out.append(val)
+    norm = (amp / max_abs) if max_abs > 1e-5 else 0.0
+    return [v * norm for v in out]
+
+
+def _gen_dizzy(
+    dur: float,
+    f0_pts: Sequence[tuple[float, float]],
+    f1_pts: Sequence[tuple[float, float]],
+    f2_pts: Sequence[tuple[float, float]],
+    wobble_hz: float,
+    wobble_depth: float,
+    amp: float = 0.38,
+) -> list[float]:
+    """Expressive woozy wobbling kitten vocalization ('m-w-o-o-o-a~') for dizzy stars."""
+    return _gen_meow(
+        dur,
+        f0_pts,
+        f1_pts,
+        f2_pts,
+        amp=amp,
+        attack=0.032,
+        release=0.11,
+        vibrato_hz=wobble_hz,
+        vibrato_depth=wobble_depth,
+        bright=0.38,
+    )
+
+
+def _gen_purr(dur: float = 0.72, base_hz: float = 112.0, mod_hz: float = 25.0) -> list[float]:
     n = int(_SAMPLE_RATE * dur)
     out: list[float] = []
     for i in range(n):
         t = i / _SAMPLE_RATE
         env = math.sin(math.pi * (t / dur)) ** 0.7
-        mod = 0.55 + 0.45 * math.sin(2.0 * math.pi * 25.0 * t)
-        tone = 0.65 * math.sin(2.0 * math.pi * 112.0 * t) + 0.35 * math.sin(2.0 * math.pi * 168.0 * t)
+        mod = 0.55 + 0.45 * math.sin(2.0 * math.pi * mod_hz * t)
+        tone = (
+            0.65 * math.sin(2.0 * math.pi * base_hz * t)
+            + 0.35 * math.sin(2.0 * math.pi * (base_hz * 1.5) * t)
+        )
         out.append(0.32 * env * mod * tone)
     return out
 
 
-def _gen_chime() -> list[float]:
-    dur = 0.46
+def _gen_chime(f1: float = 1046.5, f2: float = 1318.5, dur: float = 0.46) -> list[float]:
     n = int(_SAMPLE_RATE * dur)
     out: list[float] = []
     for i in range(n):
         t = i / _SAMPLE_RATE
         env1 = math.exp(-t * 7.5) * min(1.0, t / 0.008)
-        s1 = math.sin(2.0 * math.pi * 1046.5 * t) * env1  # C6
+        s1 = math.sin(2.0 * math.pi * f1 * t) * env1
         t2 = max(0.0, t - 0.11)
         env2 = (math.exp(-t2 * 7.0) * min(1.0, t2 / 0.008)) if t >= 0.11 else 0.0
-        s2 = math.sin(2.0 * math.pi * 1318.5 * t2) * env2  # E6
+        s2 = math.sin(2.0 * math.pi * f2 * t2) * env2
         out.append(0.28 * (s1 + s2))
     return out
 
 
-def _gen_pop() -> list[float]:
-    dur = 0.14
+def _gen_pop(f_start: float = 420.0, f_end: float = 710.0, dur: float = 0.14) -> list[float]:
     n = int(_SAMPLE_RATE * dur)
     out: list[float] = []
     phase = 0.0
     for i in range(n):
         t = i / _SAMPLE_RATE
-        freq = 420.0 + (t / dur) * 290.0
+        freq = f_start + (t / dur) * (f_end - f_start)
         phase += 2.0 * math.pi * freq / _SAMPLE_RATE
         env = math.sin(math.pi * (t / dur)) ** 0.65
         out.append(0.32 * env * math.sin(phase))
     return out
 
 
-def _gen_stretch() -> list[float]:
-    dur = 0.62
+def _gen_stretch(notes_hz: Sequence[float] = (523.25, 659.25, 783.99), dur: float = 0.62) -> list[float]:
     n = int(_SAMPLE_RATE * dur)
-    notes = [(0.0, 523.25), (0.14, 659.25), (0.28, 783.99)]  # C5, E5, G5
+    notes = [(idx * 0.14, freq) for idx, freq in enumerate(notes_hz)]
     out = [0.0] * n
     for start, freq in notes:
         si = int(start * _SAMPLE_RATE)
@@ -201,11 +287,22 @@ def _gen_stretch() -> list[float]:
 
 def _build_generators() -> dict[str, object]:
     return {
-        "purr": _gen_purr,
-        "chime": _gen_chime,
-        "pop": _gen_pop,
-        "stretch": _gen_stretch,
-        # Gentle, warm, relaxed meows (slow clicks)
+        # Cozy purr variants
+        "purr_1": lambda: _gen_purr(0.72, 112.0, 25.0),
+        "purr_2": lambda: _gen_purr(0.78, 102.0, 23.0),
+        "purr_3": lambda: _gen_purr(0.68, 124.0, 28.0),
+        # Pastel music-box chime variants
+        "chime_1": lambda: _gen_chime(1046.5, 1318.5),  # C6-E6
+        "chime_2": lambda: _gen_chime(1174.66, 1479.98),  # D6-F#6
+        "chime_3": lambda: _gen_chime(1318.5, 1567.98),  # E6-G6
+        # Soft bubble pop variants
+        "pop_1": lambda: _gen_pop(400.0, 660.0, 0.14),
+        "pop_2": lambda: _gen_pop(480.0, 760.0, 0.13),
+        "pop_3": lambda: _gen_pop(350.0, 590.0, 0.15),
+        # Ascending stretch/reminder variants
+        "stretch_1": lambda: _gen_stretch((523.25, 659.25, 783.99)),  # C5-E5-G5
+        "stretch_2": lambda: _gen_stretch((587.33, 739.99, 880.0)),  # D5-F#5-A5
+        # Gentle, warm, relaxed meows (slow clicks / petting / meal complete)
         "meow_soft_1": lambda: _gen_meow(
             0.42,
             [(0.0, 540), (0.34, 710), (0.72, 610), (1.0, 490)],
@@ -234,7 +331,7 @@ def _build_generators() -> dict[str, object]:
             [(0.0, 1500), (0.55, 2000), (1.0, 2280)],
             amp=0.34, attack=0.035, release=0.085, trill_hz=26.0, trill_depth=0.28, bright=0.34,
         ),
-        # Playful, bright, curious meows (medium / double clicks)
+        # Playful, bright, curious meows (medium / double clicks / lift / feed)
         "meow_play_1": lambda: _gen_meow(
             0.27,
             [(0.0, 620), (0.42, 870), (1.0, 740)],
@@ -293,6 +390,54 @@ def _build_generators() -> dict[str, object]:
             [(0.0, 2200), (0.38, 3020), (1.0, 2150)],
             amp=0.39, attack=0.018, release=0.075, vibrato_hz=8.2, vibrato_depth=0.020, bright=0.52,
         ),
+        "meow_toss_3": lambda: _gen_meow(
+            0.34,
+            [(0.0, 620), (0.36, 1000), (0.74, 860), (1.0, 720)],
+            [(0.0, 650), (0.38, 1360), (1.0, 900)],
+            [(0.0, 1980), (0.40, 2720), (1.0, 1950)],
+            amp=0.38, attack=0.024, release=0.090, vibrato_hz=7.2, vibrato_depth=0.020, bright=0.48,
+        ),
+        # Soft rubbery bonk + startled kitten 'nya!/oof!' (hitting screen edge / hard landing)
+        "meow_bonk_1": lambda: _gen_bonk(
+            0.19, 155.0, 78.0,
+            [(0.0, 790), (0.28, 960), (1.0, 560)],
+            [(0.0, 780), (0.30, 1300), (1.0, 760)],
+            [(0.0, 2150), (0.32, 2600), (1.0, 1650)],
+        ),
+        "meow_bonk_2": lambda: _gen_bonk(
+            0.17, 175.0, 88.0,
+            [(0.0, 860), (0.24, 1040), (1.0, 610)],
+            [(0.0, 840), (0.28, 1380), (1.0, 800)],
+            [(0.0, 2250), (0.30, 2720), (1.0, 1720)],
+        ),
+        "meow_bonk_3": lambda: _gen_bonk(
+            0.21, 140.0, 70.0,
+            [(0.0, 720), (0.30, 900), (1.0, 500)],
+            [(0.0, 720), (0.32, 1200), (1.0, 700)],
+            [(0.0, 2000), (0.34, 2450), (1.0, 1540)],
+        ),
+        # Woozy wobbling dizzy kitten meows (spun/shaken/circled into DIZZY)
+        "meow_dizzy_1": lambda: _gen_dizzy(
+            0.46,
+            [(0.0, 680), (0.30, 590), (0.65, 500), (1.0, 410)],
+            [(0.0, 860), (0.45, 720), (1.0, 560)],
+            [(0.0, 1950), (0.50, 1650), (1.0, 1320)],
+            wobble_hz=11.0, wobble_depth=0.095,
+        ),
+        "meow_dizzy_2": lambda: _gen_dizzy(
+            0.52,
+            [(0.0, 740), (0.32, 640), (0.68, 530), (1.0, 430)],
+            [(0.0, 900), (0.48, 760), (1.0, 580)],
+            [(0.0, 2050), (0.52, 1740), (1.0, 1380)],
+            wobble_hz=12.5, wobble_depth=0.105,
+        ),
+        "meow_dizzy_3": lambda: _gen_dizzy(
+            0.42,
+            [(0.0, 620), (0.35, 560), (0.72, 460), (1.0, 380)],
+            [(0.0, 800), (0.45, 680), (1.0, 520)],
+            [(0.0, 1850), (0.50, 1580), (1.0, 1260)],
+            wobble_hz=10.5, wobble_depth=0.090,
+        ),
     }
 
 
@@ -309,7 +454,7 @@ def ensure_sfx_files(sfx_dir: Path | None = None) -> dict[str, Path]:
 
 
 class SoundBank:
-    """Gentle low-volume QSoundEffect wrapper with varied random groups & debounce."""
+    """Gentle low-volume QSoundEffect wrapper with varied non-repeating groups & debounce."""
 
     def __init__(self, enabled: bool = True, volume: float = 0.24) -> None:
         self.enabled = enabled
@@ -355,7 +500,13 @@ class SoundBank:
                 pass
 
     def play(self, name: str, cooldown: float = 0.28, volume_scale: float = 1.0) -> bool:
-        if not self.enabled or not self._ready:
+        """Play a sound or auto-rotate through its multi-variant group alias."""
+        if not self.enabled:
+            return False
+        alias_group = _ALIAS_GROUPS.get(name)
+        if alias_group is not None:
+            return self.play_random(alias_group, cooldown=cooldown, volume_scale=volume_scale) is not None
+        if not self._ready:
             return False
         eff = self._effects.get(name)
         if eff is None:
