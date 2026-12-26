@@ -1,16 +1,36 @@
-"""Soft synthesized sound effects (WAV + Qt QSoundEffect) with safe offscreen fallback."""
+"""Soft synthesized sound effects & cadence-aware formant kitten meow voices."""
 
 from __future__ import annotations
 
 import math
 import os
+import random
 import struct
 import time
 import wave
 from pathlib import Path
+from typing import Sequence
 
 _SAMPLE_RATE = 22050
 _SFX_DIR = Path(__file__).resolve().parents[2] / "assets" / "sfx"
+
+# Distinct meow voice groups (never repeat the same clip twice in a row)
+MEOW_SOFT: tuple[str, ...] = (
+    "meow_soft_1",
+    "meow_soft_2",
+    "meow_soft_3",
+    "meow_trill",
+)
+MEOW_PLAY: tuple[str, ...] = (
+    "meow_play_1",
+    "meow_play_2",
+    "meow_play_3",
+)
+MEOW_ANNOYED: tuple[str, ...] = (
+    "meow_annoyed_1",
+    "meow_annoyed_2",
+    "meow_annoyed_3",
+)
 
 
 def _write_wav(path: Path, samples: list[float]) -> None:
@@ -24,6 +44,99 @@ def _write_wav(path: Path, samples: list[float]) -> None:
             val = max(-1.0, min(1.0, s))
             frames += struct.pack("<h", int(val * 32767))
         wf.writeframes(bytes(frames))
+
+
+def _interp_curve(points: Sequence[tuple[float, float]], u: float) -> float:
+    """Smooth cosine-interpolated value along normalized timeline u in [0, 1]."""
+    if u <= points[0][0]:
+        return points[0][1]
+    for i in range(1, len(points)):
+        t0, v0 = points[i - 1]
+        t1, v1 = points[i]
+        if u <= t1:
+            span = max(1e-6, t1 - t0)
+            k = (u - t0) / span
+            smooth = 0.5 - 0.5 * math.cos(math.pi * k)
+            return v0 + (v1 - v0) * smooth
+    return points[-1][1]
+
+
+def _gen_meow(
+    dur: float,
+    f0_pts: Sequence[tuple[float, float]],
+    f1_pts: Sequence[tuple[float, float]],
+    f2_pts: Sequence[tuple[float, float]],
+    *,
+    amp: float = 0.36,
+    attack: float = 0.045,
+    release: float = 0.095,
+    trill_hz: float = 0.0,
+    trill_depth: float = 0.0,
+    rasp_hz: float = 0.0,
+    rasp_depth: float = 0.0,
+    vibrato_hz: float = 5.5,
+    vibrato_depth: float = 0.012,
+    bright: float = 0.42,
+) -> list[float]:
+    """Synthesize a warm harmonic + two-formant kitten 'm-i-a-o-w' vocalization."""
+    n = int(_SAMPLE_RATE * dur)
+    out: list[float] = []
+    phase = 0.0
+    max_abs = 0.0
+
+    for i in range(n):
+        t = i / _SAMPLE_RATE
+        u = t / max(1e-6, dur)
+
+        f0 = _interp_curve(f0_pts, u)
+        # Subtle expressive pitch vibrato after onset
+        if vibrato_depth > 0.0:
+            f0 *= 1.0 + vibrato_depth * math.sin(2.0 * math.pi * vibrato_hz * t) * min(1.0, u * 3.0)
+        if trill_hz > 0.0 and trill_depth > 0.0:
+            f0 *= 1.0 + (trill_depth * 0.14) * math.sin(2.0 * math.pi * trill_hz * t)
+
+        phase += 2.0 * math.pi * f0 / _SAMPLE_RATE
+
+        # Two smooth vowel formant centers (e.g. m -> i/ee -> a -> o/u)
+        fmt1 = _interp_curve(f1_pts, u)
+        fmt2 = _interp_curve(f2_pts, u)
+
+        sig = 0.0
+        for h in range(1, 7):
+            hf = f0 * h
+            if hf > _SAMPLE_RATE * 0.44:
+                break
+            g1 = math.exp(-((hf - fmt1) / 310.0) ** 2)
+            g2 = math.exp(-((hf - fmt2) / 560.0) ** 2)
+            # Keep fundamental warm and let harmonics sculpt the meow vowel
+            weight = (0.30 if h == 1 else 0.0) + 0.85 * g1 + bright * g2
+            weight *= 1.0 / (h ** 0.42)
+            sig += weight * math.sin(phase * h)
+
+        # Amplitude envelope with smooth nasal 'm' onset & gentle release
+        if t < attack:
+            env = math.sin(0.5 * math.pi * (t / max(1e-4, attack)))
+        elif t > dur - release:
+            rem = max(0.0, (dur - t) / max(1e-4, release))
+            env = rem ** 1.35
+        else:
+            env = 1.0
+
+        # Gentle purr-trill modulation or snappy annoyed urgency flutter
+        if trill_hz > 0.0 and trill_depth > 0.0:
+            env *= 1.0 - trill_depth + trill_depth * (0.5 + 0.5 * math.sin(2.0 * math.pi * trill_hz * t))
+        if rasp_hz > 0.0 and rasp_depth > 0.0:
+            env *= 1.0 - rasp_depth + rasp_depth * (0.5 + 0.5 * math.sin(2.0 * math.pi * rasp_hz * t))
+            # Touch of odd-harmonic urgency grit
+            sig = math.tanh(sig * 1.15) * 0.92
+
+        val = sig * env
+        max_abs = max(max_abs, abs(val))
+        out.append(val)
+
+    # Normalize cleanly to target cozy peak level (never clipping)
+    norm = (amp / max_abs) if max_abs > 1e-5 else 0.0
+    return [v * norm for v in out]
 
 
 def _gen_purr() -> list[float]:
@@ -82,31 +195,110 @@ def _gen_stretch() -> list[float]:
     return out
 
 
-def ensure_sfx_files(sfx_dir: Path | None = None) -> dict[str, Path]:
-    target = sfx_dir or _SFX_DIR
-    gens = {
+def _build_generators() -> dict[str, object]:
+    return {
         "purr": _gen_purr,
         "chime": _gen_chime,
         "pop": _gen_pop,
         "stretch": _gen_stretch,
+        # Gentle, warm, relaxed meows (slow clicks)
+        "meow_soft_1": lambda: _gen_meow(
+            0.42,
+            [(0.0, 540), (0.34, 710), (0.72, 610), (1.0, 490)],
+            [(0.0, 560), (0.40, 1080), (1.0, 720)],
+            [(0.0, 1750), (0.42, 2350), (1.0, 1520)],
+            amp=0.35, attack=0.055, release=0.11, bright=0.38,
+        ),
+        "meow_soft_2": lambda: _gen_meow(
+            0.46,
+            [(0.0, 590), (0.30, 760), (0.68, 660), (1.0, 520)],
+            [(0.0, 600), (0.38, 1140), (1.0, 760)],
+            [(0.0, 1850), (0.40, 2450), (1.0, 1600)],
+            amp=0.34, attack=0.060, release=0.13, bright=0.36,
+        ),
+        "meow_soft_3": lambda: _gen_meow(
+            0.38,
+            [(0.0, 480), (0.38, 620), (0.75, 530), (1.0, 440)],
+            [(0.0, 500), (0.42, 950), (1.0, 660)],
+            [(0.0, 1580), (0.45, 2050), (1.0, 1380)],
+            amp=0.34, attack=0.055, release=0.11, bright=0.32,
+        ),
+        "meow_trill": lambda: _gen_meow(
+            0.36,
+            [(0.0, 430), (0.52, 610), (1.0, 680)],
+            [(0.0, 460), (0.55, 920), (1.0, 1100)],
+            [(0.0, 1500), (0.55, 2000), (1.0, 2280)],
+            amp=0.34, attack=0.035, release=0.085, trill_hz=26.0, trill_depth=0.28, bright=0.34,
+        ),
+        # Playful, bright, curious meows (medium / double clicks)
+        "meow_play_1": lambda: _gen_meow(
+            0.27,
+            [(0.0, 620), (0.42, 870), (1.0, 740)],
+            [(0.0, 680), (0.45, 1280), (1.0, 960)],
+            [(0.0, 2050), (0.45, 2680), (1.0, 2100)],
+            amp=0.38, attack=0.028, release=0.075, bright=0.46,
+        ),
+        "meow_play_2": lambda: _gen_meow(
+            0.24,
+            [(0.0, 690), (0.38, 940), (1.0, 770)],
+            [(0.0, 720), (0.40, 1360), (1.0, 980)],
+            [(0.0, 2150), (0.42, 2780), (1.0, 2150)],
+            amp=0.38, attack=0.022, release=0.068, bright=0.50,
+        ),
+        "meow_play_3": lambda: _gen_meow(
+            0.29,
+            [(0.0, 580), (0.35, 840), (0.72, 760), (1.0, 660)],
+            [(0.0, 640), (0.40, 1220), (1.0, 880)],
+            [(0.0, 1950), (0.42, 2550), (1.0, 1900)],
+            amp=0.37, attack=0.030, release=0.080, vibrato_hz=6.8, vibrato_depth=0.018, bright=0.44,
+        ),
+        # Short, urgent, slightly grumpy meows (rapid clicks)
+        "meow_annoyed_1": lambda: _gen_meow(
+            0.18,
+            [(0.0, 860), (0.28, 1080), (1.0, 640)],
+            [(0.0, 880), (0.35, 1460), (1.0, 820)],
+            [(0.0, 2350), (0.35, 2900), (1.0, 1750)],
+            amp=0.42, attack=0.015, release=0.052, rasp_hz=36.0, rasp_depth=0.22, bright=0.58,
+        ),
+        "meow_annoyed_2": lambda: _gen_meow(
+            0.16,
+            [(0.0, 920), (0.25, 1140), (1.0, 690)],
+            [(0.0, 940), (0.30, 1520), (1.0, 880)],
+            [(0.0, 2400), (0.32, 3000), (1.0, 1850)],
+            amp=0.42, attack=0.012, release=0.048, rasp_hz=38.0, rasp_depth=0.25, bright=0.62,
+        ),
+        "meow_annoyed_3": lambda: _gen_meow(
+            0.20,
+            [(0.0, 810), (0.30, 1020), (0.72, 740), (1.0, 550)],
+            [(0.0, 840), (0.32, 1380), (1.0, 740)],
+            [(0.0, 2250), (0.36, 2750), (1.0, 1620)],
+            amp=0.41, attack=0.016, release=0.058, rasp_hz=34.0, rasp_depth=0.24, bright=0.56,
+        ),
     }
+
+
+def ensure_sfx_files(sfx_dir: Path | None = None) -> dict[str, Path]:
+    target = sfx_dir or _SFX_DIR
+    gens = _build_generators()
     paths: dict[str, Path] = {}
     for name, fn in gens.items():
         p = target / f"{name}.wav"
         if not p.exists():
-            _write_wav(p, fn())
+            _write_wav(p, fn())  # type: ignore[operator]
         paths[name] = p
     return paths
 
 
 class SoundBank:
-    """Gentle low-volume QSoundEffect wrapper with per-sound debounce and safe fallback."""
+    """Gentle low-volume QSoundEffect wrapper with varied random groups & debounce."""
 
-    def __init__(self, enabled: bool = True, volume: float = 0.22) -> None:
+    def __init__(self, enabled: bool = True, volume: float = 0.24) -> None:
         self.enabled = enabled
         self.volume = max(0.0, min(1.0, volume))
         self._effects: dict[str, object] = {}
         self._last_played: dict[str, float] = {}
+        self._last_group_pick: dict[tuple[str, ...], str] = {}
+        self._rng = random.Random()
         self._ready = False
 
         try:
@@ -143,7 +335,7 @@ class SoundBank:
             except Exception:
                 pass
 
-    def play(self, name: str, cooldown: float = 0.28) -> bool:
+    def play(self, name: str, cooldown: float = 0.28, volume_scale: float = 1.0) -> bool:
         if not self.enabled or not self._ready:
             return False
         eff = self._effects.get(name)
@@ -154,7 +346,39 @@ class SoundBank:
             return False
         self._last_played[name] = now
         try:
+            eff.setVolume(max(0.0, min(1.0, self.volume * volume_scale)))  # type: ignore[attr-defined]
             eff.play()  # type: ignore[attr-defined]
             return True
         except Exception:
             return False
+
+    def play_random(
+        self,
+        names: Sequence[str],
+        cooldown: float = 0.14,
+        volume_scale: float = 1.0,
+    ) -> str | None:
+        """Pick a non-repeating clip from names; returns chosen name (even in offscreen mode)."""
+        if not names or not self.enabled:
+            return None
+        group_key = tuple(names)
+        now = time.perf_counter()
+        cooldown_key = f"group:{group_key[0]}"
+        if now - self._last_played.get(cooldown_key, 0.0) < cooldown:
+            return None
+
+        last_pick = self._last_group_pick.get(group_key)
+        candidates = [n for n in names if n != last_pick] if len(names) > 1 else list(names)
+        choice = self._rng.choice(candidates)
+        self._last_group_pick[group_key] = choice
+        self._last_played[cooldown_key] = now
+
+        if self._ready:
+            eff = self._effects.get(choice)
+            if eff is not None:
+                try:
+                    eff.setVolume(max(0.0, min(1.0, self.volume * volume_scale)))  # type: ignore[attr-defined]
+                    eff.play()  # type: ignore[attr-defined]
+                except Exception:
+                    pass
+        return choice

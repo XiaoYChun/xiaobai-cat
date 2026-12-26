@@ -6,6 +6,7 @@ import datetime
 import math
 import random
 import time
+from collections import deque
 from enum import Enum, auto
 
 from PySide6.QtCore import QPoint, QPointF, QRect, QRectF, Qt, QTimer, Signal
@@ -24,7 +25,7 @@ from PySide6.QtWidgets import QMenu, QWidget
 
 from .desktop_sensor import ActivitySnapshot, DesktopSensor, WindowInfo
 from .particles import ParticleSystem
-from .sound_fx import SoundBank
+from .sound_fx import MEOW_ANNOYED, MEOW_PLAY, MEOW_SOFT, SoundBank
 from .sprites import ACCESSORIES, PIN_PROPS, SKINS, SpriteCache
 from .world_props import (
     ButterflyWidget,
@@ -125,6 +126,27 @@ TYPE_EMOTES = [
     "(•̀ᴗ•́)و",
     "φ(．．;)",
     "(｀・ω・´)ﾉ",
+]
+
+SOFT_CLICK_EMOTES = [
+    "(=^･ω･^=) ♡",
+    "(〃´∀｀〃)",
+    "( ◡‿◡ ) ♪",
+    "(*^ω^*)",
+]
+
+PLAY_CLICK_EMOTES = [
+    "(=^･ω･^=)!",
+    "(・ω・)?",
+    "(｡•̀ᴗ-)✧",
+    "(★ω★)",
+]
+
+ANNOYED_CLICK_EMOTES = [
+    "(｀Д´)!!",
+    "(╬ Ò﹏Ó)",
+    "(=｀ω´=)!",
+    "(＞﹏＜)",
 ]
 
 EVENT_KEYS = ["butterfly", "yarn", "plane", "box", "gift", "wand", "meteor", "nap_chain"]
@@ -306,6 +328,8 @@ class PetWidget(QWidget):
         self._last_drag_dir = 0
         self._shake_energy = 0.0
         self._drag_moved = False
+        self._press_pending = False
+        self._click_times: deque[float] = deque(maxlen=16)
         self._pet_last_pos: QPoint | None = None
         self._pet_distance = 0.0
         self._pet_cooldown = 0.0
@@ -2599,6 +2623,64 @@ class PetWidget(QWidget):
     # ------------------------------------------------------------------
     # Mouse interaction
     # ------------------------------------------------------------------
+    def _handle_pet_tap(self, is_double_click: bool = False) -> str:
+        """Respond to clicks with cadence-aware kitten meow voices & pure kaomoji."""
+        now = time.perf_counter()
+        self._click_times.append(now)
+        while self._click_times and (now - self._click_times[0]) > 3.2:
+            self._click_times.popleft()
+
+        recent_3s = len(self._click_times)
+        rapid_1s = sum(1 for t in self._click_times if now - t <= 1.05)
+
+        if recent_3s >= 5 or rapid_1s >= 3:
+            self.sounds.play_random(MEOW_ANNOYED, cooldown=0.14, volume_scale=1.22)
+            self.squash_x = 1.18
+            self.squash_y = 0.84
+            if (
+                self.surface_mode in ("taskbar", "window_top")
+                and abs(self.pos_y - self._current_floor_y()) < 8.0
+                and self.state not in (PetState.FALLING, PetState.DRAGGED)
+            ):
+                self.vy = -170.0
+                self.vx = 0.0
+                self._enter_state(PetState.FALLING, 0.65)
+            self.particles.spawn_emote_icon(
+                self._canvas_w / 2.0 + 22,
+                self._sprite_rect().top() + 8,
+                self.sprite_cache.get_prop_pixmap("emote_anger", 3),
+            )
+            self.particles.spawn_sweat(
+                self._canvas_w / 2.0 - 20,
+                self._sprite_rect().top() + 16,
+            )
+            self.mood = max(15.0, self.mood - 2.0)
+            self.emote(self.rng.choice(ANNOYED_CLICK_EMOTES), 1.6)
+            return "annoyed"
+
+        if is_double_click or recent_3s >= 3 or rapid_1s >= 2:
+            self.sounds.play_random(MEOW_PLAY, cooldown=0.18, volume_scale=1.05)
+            if is_double_click and recent_3s <= 2:
+                self.trigger_trick()
+            else:
+                self.squash_x = 0.88
+                self.squash_y = 1.15
+                self.particles.spawn_sparkle(
+                    self._canvas_w / 2.0, self._sprite_rect().top() + 6, 4
+                )
+                self.mood = min(100.0, self.mood + 3.0)
+                self.emote(self.rng.choice(PLAY_CLICK_EMOTES), 1.8)
+            return "play"
+
+        # Slow gentle click: relaxed soft meow + cozy squash + floating heart
+        self.sounds.play_random(MEOW_SOFT, cooldown=0.28, volume_scale=0.92)
+        self.squash_x = 1.08
+        self.squash_y = 0.93
+        self.particles.spawn_heart(self._canvas_w / 2.0, self._sprite_rect().top() + 6)
+        self.mood = min(100.0, self.mood + 5.0)
+        self.emote(self.rng.choice(SOFT_CLICK_EMOTES), 2.1)
+        return "soft"
+
     def mousePressEvent(self, event) -> None:
         if event.button() == Qt.MiddleButton and self._hit_rect().contains(event.pos()):
             self.spawn_food(self.rng.choice(["fish", "gingerbread", "milk"]))
@@ -2613,14 +2695,16 @@ class PetWidget(QWidget):
                 self.squash_x = 0.85
                 self.squash_y = 1.2
                 self._enter_state(PetState.FALLING, 1.0)
+                self.sounds.play_random(MEOW_PLAY, cooldown=0.18, volume_scale=1.05)
                 self.particles.spawn_exclaim(self._canvas_w / 2.0, self._sprite_rect().top() - 6)
                 self.emote("Σ(ﾟДﾟ)", 1.9)
                 event.accept()
                 return
 
-            self._dragging = True
+            # Defer drag/detach until pointer actually moves > 6px so clean taps stay grounded!
+            self._press_pending = True
+            self._dragging = False
             self._drag_moved = False
-            self._detach_surface()
             self._drag_start_global = event.globalPosition().toPoint()
             self._last_drag_global = self._drag_start_global
             self._last_drag_time = time.perf_counter()
@@ -2629,11 +2713,6 @@ class PetWidget(QWidget):
             self._drag_vel_y = 0.0
             self._last_drag_dir = 0
             self._shake_energy = 0.0
-            self.vx = 0.0
-            self.vy = 0.0
-            self.spin_angle = 0.0
-            self._enter_state(PetState.DRAGGED, 1.0)
-            self.emote(self.rng.choice(GRAB_EMOTES), 1.8)
             event.accept()
             return
 
@@ -2645,6 +2724,21 @@ class PetWidget(QWidget):
 
     def mouseMoveEvent(self, event) -> None:
         pos = event.pos()
+        if self._press_pending and not self._dragging:
+            gpos = event.globalPosition().toPoint()
+            if (gpos - self._drag_start_global).manhattanLength() > 6:
+                self._dragging = True
+                self._drag_moved = True
+                self._detach_surface()
+                self.vx = 0.0
+                self.vy = 0.0
+                self.spin_angle = 0.0
+                self._enter_state(PetState.DRAGGED, 1.0)
+                self.emote(self.rng.choice(GRAB_EMOTES), 1.8)
+            else:
+                event.accept()
+                return
+
         if self._dragging:
             gpos = event.globalPosition().toPoint()
             now = time.perf_counter()
@@ -2769,11 +2863,18 @@ class PetWidget(QWidget):
             self.emote("|ω･)ﾉ", 1.8, style="thought")
 
     def mouseReleaseEvent(self, event) -> None:
-        if event.button() == Qt.LeftButton and self._dragging:
+        if event.button() == Qt.LeftButton and (self._press_pending or self._dragging):
+            was_dragging = self._dragging
+            self._press_pending = False
             self._dragging = False
             # Hold Alt while releasing to pin onto ANY desktop icon!
             if event.modifiers() & Qt.AltModifier:
                 self.pin_current_position()
+                event.accept()
+                return
+
+            if not was_dragging:
+                self._handle_pet_tap(is_double_click=False)
                 event.accept()
                 return
 
@@ -2786,15 +2887,7 @@ class PetWidget(QWidget):
                     self.vy = 0.0
                     self._enter_state(PetState.FALLING, 1.0)
                 else:
-                    self.pos_y = self._taskbar_window_y()
-                    self.vx = 0.0
-                    self.vy = -215.0
-                    self.squash_x = 0.88
-                    self.squash_y = 1.15
-                    self.mood = min(100.0, self.mood + 5.0)
-                    self.particles.spawn_heart(self._canvas_w / 2.0, self._sprite_rect().top())
-                    self._enter_state(PetState.FALLING, 0.8)
-                    self.emote("(=^･ω･^=)!", 1.8)
+                    self._handle_pet_tap(is_double_click=False)
             else:
                 self.vx = max(-1400.0, min(1400.0, self._drag_vel_x))
                 self.vy = max(-1100.0, min(900.0, self._drag_vel_y))
@@ -2830,7 +2923,9 @@ class PetWidget(QWidget):
 
     def mouseDoubleClickEvent(self, event) -> None:
         if event.button() == Qt.LeftButton and self._hit_rect().contains(event.pos()):
-            self.trigger_trick()
+            self._press_pending = False
+            self._dragging = False
+            self._handle_pet_tap(is_double_click=True)
             event.accept()
 
     # ------------------------------------------------------------------
