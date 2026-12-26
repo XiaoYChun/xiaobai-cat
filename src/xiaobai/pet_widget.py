@@ -17,6 +17,7 @@ from PySide6.QtGui import (
     QCursor,
     QFont,
     QFontMetrics,
+    QGuiApplication,
     QPainter,
     QPainterPath,
     QPen,
@@ -26,7 +27,7 @@ from PySide6.QtWidgets import QMenu, QWidget
 from .desktop_sensor import ActivitySnapshot, DesktopSensor, WindowInfo
 from .particles import ParticleSystem
 from .sound_fx import MEOW_ANNOYED, MEOW_BONK, MEOW_DIZZY, MEOW_PLAY, MEOW_SOFT, MEOW_TOSS, SoundBank
-from .sprites import ACCESSORIES, PIN_PROPS, SKINS, SpriteCache
+from .sprites import ACCESSORIES, HEAD_ANCHORS, PIN_PROPS, SKINS, SpriteCache
 from .world_props import (
     ButterflyWidget,
     FoodWidget,
@@ -206,6 +207,7 @@ class PetWidget(QWidget):
         self.manual_wand_enabled = False
         self.play_mode_enabled = False
         self.activity_sync_enabled = True
+        self.head_magnet_enabled = True
         self.window_perch_enabled = True
         self.sound_enabled = True
         self.sounds = SoundBank(enabled=self.sound_enabled, volume=0.22)
@@ -294,6 +296,18 @@ class PetWidget(QWidget):
         self._gesture_hop_cooldown = 0.0
         self._toy_sound_active = False
         self._thrown_by_user = False
+
+        # Hover-petting snuggle & gentle head-top cursor attraction
+        self._pet_lean_x = 0.0
+        self._pet_lean_y = 0.0
+        self._hover_snuggling = False
+        self._hover_rest_time = 0.0
+        self._hover_heart_timer = 0.0
+        self._hover_pet_dist = 0.0
+        self._magnet_cooldown = 0.0
+        self._magnet_rem_x = 0.0
+        self._magnet_rem_y = 0.0
+        self._last_hover_cursor: tuple[int, int] | None = None
         self._cursor_near_time = 0.0
         self._dizzy_cooldown = 0.0
         self._zigzag_cooldown = 0.0
@@ -472,6 +486,16 @@ class PetWidget(QWidget):
 
     def _center_screen_x(self) -> float:
         return self.pos_x + self._canvas_w / 2.0
+
+    def _head_crown_screen_pos(self) -> tuple[float, float]:
+        """Exact logical screen coordinates of the top-of-head petting spot."""
+        srect = self._sprite_rect()
+        hx, hy = HEAD_ANCHORS.get(self._current_frame_name(), (12, 6))
+        if self.facing_left:
+            hx = 23 - hx
+        cx = self.pos_x + srect.left() + (hx + 0.5) * self.scale_factor
+        cy = self.pos_y + srect.top() + (hy + 1.0) * self.scale_factor
+        return float(cx), float(cy)
 
     def _clamp_x_to_surface(self) -> None:
         min_x, max_x = self._current_bounds_x()
@@ -1170,6 +1194,9 @@ class PetWidget(QWidget):
         if self.activity_sync_enabled:
             self._handle_activity_sync(snap, dt)
 
+        # Hover-petting snuggle & subtle head-top cursor attraction (never fights user!)
+        self._update_hover_petting(dt, snap)
+
         # Occasional auto climb/peek on active foreground window
         if (
             self.window_perch_enabled
@@ -1294,6 +1321,172 @@ class PetWidget(QWidget):
         self.particles.update(dt)
         self.move(int(self.pos_x), int(self.pos_y))
         self.update()
+
+    def _update_hover_petting(self, dt: float, snap: ActivitySnapshot) -> None:
+        if self._magnet_cooldown > 0.0:
+            self._magnet_cooldown = max(0.0, self._magnet_cooldown - dt)
+
+        def _relax_lean() -> None:
+            spring = min(1.0, dt * 8.0)
+            self._pet_lean_x += (0.0 - self._pet_lean_x) * spring
+            self._pet_lean_y += (0.0 - self._pet_lean_y) * spring
+            self._hover_snuggling = False
+            self._hover_rest_time = 0.0
+            self._hover_pet_dist = 0.0
+            self._magnet_rem_x = 0.0
+            self._magnet_rem_y = 0.0
+
+        eligible_states = (
+            PetState.IDLE,
+            PetState.SIT,
+            PetState.LOAF,
+            PetState.PERCH,
+            PetState.READING,
+            PetState.TEA_TIME,
+            PetState.HAPPY,
+            PetState.CHIN_SCRATCH,
+            PetState.SLEEP,
+        )
+        cur = QCursor.pos()
+        cx, cy = int(cur.x()), int(cur.y())
+        if (
+            QGuiApplication.mouseButtons() != Qt.NoButton
+            or self._dragging
+            or self._press_pending
+            or self.manual_wand_enabled
+            or self.play_mode_enabled
+            or self.state not in eligible_states
+        ):
+            self._last_hover_cursor = (cx, cy)
+            _relax_lean()
+            return
+
+        if self._last_hover_cursor is None:
+            self._last_hover_cursor = (cx, cy)
+            mdx, mdy = 0.0, 0.0
+        else:
+            mdx = float(cx - self._last_hover_cursor[0])
+            mdy = float(cy - self._last_hover_cursor[1])
+        move_dist = math.hypot(mdx, mdy)
+
+        head_x, head_y = self._head_crown_screen_pos()
+        to_x = head_x - cx
+        to_y = head_y - cy
+        dist = math.hypot(to_x, to_y)
+
+        # Anti-trap escape: pulling away or moving fast immediately releases attraction
+        pulling_away = (
+            move_dist > 3.0
+            and dist > 4.0
+            and ((mdx * to_x + mdy * to_y) / (move_dist * dist)) < -0.20
+        )
+        if snap.mouse_speed > 420.0 or pulling_away:
+            self._magnet_cooldown = 1.6
+            self._magnet_rem_x = 0.0
+            self._magnet_rem_y = 0.0
+            if dist > 56.0:
+                self._last_hover_cursor = (cx, cy)
+                _relax_lean()
+                return
+            # Inside crown zone: release magnet immediately, but allow cozy back-and-forth petting!
+            magnet_blocked = True
+        else:
+            magnet_blocked = False
+
+        # Subtle magnetic head-top attraction (free horizontal petting once on crown!)
+        new_cx, new_cy = cx, cy
+        if (
+            self.head_magnet_enabled
+            and not magnet_blocked
+            and self._magnet_cooldown <= 0.0
+            and snap.mouse_speed < 340.0
+            and 12.0 < dist <= 62.0
+        ):
+            dot_to_head = (
+                (mdx * to_x + mdy * to_y) / (move_dist * dist)
+                if move_dist > 0.01 and dist > 0.01
+                else 0.0
+            )
+            approaching = move_dist > 0.5 and dot_to_head > 0.1
+            lingering = dist <= 48.0 and 0.3 < move_dist < 16.0
+            if approaching or lingering:
+                pull = min(1.0, dt * 8.0) * 0.22
+                on_crown_band = abs(to_x) <= 26.0 and abs(to_y) <= 14.0
+                if on_crown_band:
+                    step_x = 0.0
+                    step_y = to_y * pull if abs(to_y) > 5.0 else 0.0
+                else:
+                    step_x = to_x * pull
+                    step_y = to_y * pull
+                step_mag = math.hypot(step_x, step_y)
+                if step_mag > 1.6:
+                    scale_s = 1.6 / step_mag
+                    step_x *= scale_s
+                    step_y *= scale_s
+                self._magnet_rem_x += step_x
+                self._magnet_rem_y += step_y
+                ix = int(self._magnet_rem_x)
+                iy = int(self._magnet_rem_y)
+                if ix != 0 or iy != 0:
+                    self._magnet_rem_x -= ix
+                    self._magnet_rem_y -= iy
+                    new_cx = cx + ix
+                    new_cy = cy + iy
+                    QCursor.setPos(new_cx, new_cy)
+                    # Recompute distance after gentle nudge
+                    to_x = head_x - new_cx
+                    to_y = head_y - new_cy
+                    dist = math.hypot(to_x, to_y)
+
+        self._last_hover_cursor = (new_cx, new_cy)
+
+        # Cozy hover-petting snuggle & purring reactions
+        if dist <= 56.0 and snap.mouse_speed < 420.0:
+            spring = min(1.0, dt * 9.0)
+            target_lx = max(-2.8, min(2.8, -to_x * 0.06))
+            target_ly = -1.8
+            self._pet_lean_x += (target_lx - self._pet_lean_x) * spring
+            self._pet_lean_y += (target_ly - self._pet_lean_y) * spring
+
+            if dist <= 38.0:
+                self._hover_rest_time += dt
+                if self._hover_rest_time >= 0.45:
+                    self._hover_snuggling = True
+                if self._hover_rest_time >= 1.2:
+                    self._hover_heart_timer -= dt
+                    if self._hover_heart_timer <= 0.0:
+                        self._hover_heart_timer = 2.6
+                        self.particles.spawn_heart(
+                            self._canvas_w / 2.0, self._sprite_rect().top() + 4
+                        )
+            else:
+                self._hover_snuggling = False
+                self._hover_rest_time = max(0.0, self._hover_rest_time - dt * 1.5)
+
+            if 0.5 < move_dist < 24.0:
+                self._hover_pet_dist += move_dist
+                if self._hover_pet_dist >= 115.0 and self._pet_cooldown <= 0.0:
+                    self._hover_pet_dist = 0.0
+                    self._pet_cooldown = 2.6
+                    self.mood = min(100.0, self.mood + 8.0)
+                    self.particles.spawn_heart(
+                        self._canvas_w / 2.0, self._sprite_rect().top() + 4
+                    )
+                    if self.state in (PetState.IDLE, PetState.SIT, PetState.PERCH):
+                        self._enter_state(PetState.HAPPY, 1.9)
+                        self._heart_timer = 0.5
+                        if self.rng.random() < 0.55:
+                            self.sounds.play("purr")
+                        else:
+                            self.sounds.play_random(MEOW_SOFT, cooldown=0.30, volume_scale=0.92)
+                        self.emote(self.rng.choice(PET_EMOTES), 2.1)
+                    else:
+                        # Gently purr in place without waking/interrupting LOAF/SLEEP/READING/TEA_TIME
+                        self.squash_x = 1.06
+                        self.squash_y = 0.95
+                        self.sounds.play("purr", cooldown=0.5, volume_scale=0.80)
+        else:
+            _relax_lean()
 
     def _sync_to_perched_window(self) -> None:
         if self.perched_hwnd is None:
@@ -2319,7 +2512,7 @@ class PetWidget(QWidget):
     def _current_frame_name(self) -> str:
         t = self._anim_time
         if self.state == PetState.IDLE:
-            if self._blinking:
+            if self._blinking or self._hover_snuggling:
                 return "blink"
             if self._idle_variant == "tilt":
                 return "idle_tilt_1" if int(t * 1.1) % 2 == 0 else "idle_tilt_2"
@@ -2370,7 +2563,7 @@ class PetWidget(QWidget):
         if self.state == PetState.SIT:
             if self._meteor_waves > 0:
                 return "star_eyes"
-            if self._blinking:
+            if self._blinking or self._hover_snuggling:
                 return "blink"
             return "sit_1" if int(t * 1.6) % 2 == 0 else "sit_2"
         if self.state == PetState.GROOM:
@@ -2413,7 +2606,11 @@ class PetWidget(QWidget):
         floor_y = self._current_floor_y()
         height_above = max(0.0, floor_y - self.pos_y)
 
-        purr_dx = math.sin(self._anim_time * 42.0) * 0.9 if self.state == PetState.HAPPY else 0.0
+        purr_dx = (
+            math.sin(self._anim_time * 42.0) * 0.9
+            if self.state == PetState.HAPPY
+            else (math.sin(self._anim_time * 36.0) * 0.45 if self._hover_snuggling else 0.0)
+        )
         hop_dy = 0.0
         if self.state in (
             PetState.WALK,
@@ -2495,8 +2692,17 @@ class PetWidget(QWidget):
         )
 
         painter.save()
-        if purr_dx != 0.0 or hop_dy != 0.0 or pin_float_dy != 0.0:
-            painter.translate(purr_dx, hop_dy + pin_float_dy)
+        if (
+            purr_dx != 0.0
+            or hop_dy != 0.0
+            or pin_float_dy != 0.0
+            or self._pet_lean_x != 0.0
+            or self._pet_lean_y != 0.0
+        ):
+            painter.translate(
+                purr_dx + self._pet_lean_x,
+                hop_dy + pin_float_dy + self._pet_lean_y,
+            )
 
         if self.state == PetState.DRAGGED:
             pivot = QPointF(srect.center().x(), srect.top() + self.scale_factor * 5)
@@ -3109,6 +3315,11 @@ class PetWidget(QWidget):
         act_sync.setChecked(self.activity_sync_enabled)
         act_sync.toggled.connect(self._set_activity_sync_enabled)
 
+        act_magnet = menu.addAction("🧲 头顶轻吸附抚摸")
+        act_magnet.setCheckable(True)
+        act_magnet.setChecked(self.head_magnet_enabled)
+        act_magnet.toggled.connect(self._set_head_magnet_enabled)
+
         act_perch = menu.addAction("🪟 窗口贴边互动")
         act_perch.setCheckable(True)
         act_perch.setChecked(self.window_perch_enabled)
@@ -3166,6 +3377,12 @@ class PetWidget(QWidget):
     def _set_activity_sync_enabled(self, checked: bool) -> None:
         self.activity_sync_enabled = checked
         self.emote("(•̀ᴗ•́)و" if checked else "(・ω・)", 1.6)
+        self.settings_changed.emit()
+
+    def _set_head_magnet_enabled(self, checked: bool) -> None:
+        self.head_magnet_enabled = checked
+        self.sounds.play("pop", cooldown=0.25, volume_scale=0.80)
+        self.emote("(〃´∀｀〃)" if checked else "(・ω・)", 1.6)
         self.settings_changed.emit()
 
     def _set_window_perch_enabled(self, checked: bool) -> None:
