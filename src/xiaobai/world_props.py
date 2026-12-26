@@ -249,6 +249,8 @@ class ButterflyWidget(_BasePropWidget):
 class YarnBallWidget(_BasePropWidget):
     """Draggable & tossable bouncing yarn ball the cat chases and bats."""
 
+    interacted = Signal()
+
     def __init__(
         self,
         sprite_cache: SpriteCache,
@@ -310,7 +312,9 @@ class YarnBallWidget(_BasePropWidget):
             self._last_drag_t = time.perf_counter()
             self._drag_vx = 0.0
             self._drag_vy = 0.0
+            self._age = min(self._age, self._max_age - 9.0)
             self.setCursor(Qt.ClosedHandCursor)
+            self.interacted.emit()
             event.accept()
 
     def mouseMoveEvent(self, event) -> None:
@@ -520,8 +524,11 @@ class TeaserWandWidget(_BasePropWidget):
     Cute wooden cat teaser wand (逗猫棒) with curved dangling string & spring-pendulum feather.
 
     - manual_mode=True: follows user's cursor cleanly with WA_TransparentForMouseEvents!
-    - manual_mode=False: dips in autonomously above the taskbar and sways playfully.
+    - manual_mode=False: dips in autonomously above the taskbar and sways playfully;
+      clicking it seamlessly transfers control to manual cursor mode!
     """
+
+    taken_over = Signal()
 
     def __init__(
         self,
@@ -541,6 +548,8 @@ class TeaserWandWidget(_BasePropWidget):
 
         if manual_mode:
             self.setAttribute(Qt.WA_TransparentForMouseEvents, True)
+        else:
+            self.setCursor(Qt.PointingHandCursor)
 
         self.feather_pix = self.sprite_cache.get_prop_pixmap("wand_feather", max(2, scale))
         self._w = 190
@@ -575,6 +584,23 @@ class TeaserWandWidget(_BasePropWidget):
     def bat_feather(self, dir_sign: float) -> None:
         """Apply an energetic swat impulse when the cat paws the feather."""
         self._angular_vel += dir_sign * 9.5
+
+    def take_over(self) -> None:
+        """Seamlessly transfer an autonomous wand into manual cursor-following mode."""
+        if self.manual_mode:
+            return
+        self.manual_mode = True
+        self._max_age = 9999.0
+        self.unsetCursor()
+        self.setAttribute(Qt.WA_TransparentForMouseEvents, True)
+        self.taken_over.emit()
+
+    def mousePressEvent(self, event) -> None:
+        if event.button() == Qt.LeftButton and not self.manual_mode:
+            self.take_over()
+            event.accept()
+            return
+        event.ignore()
 
     def step(self, dt: float) -> None:
         self._age += dt
@@ -676,6 +702,8 @@ class TeaserWandWidget(_BasePropWidget):
 class PaperPlaneWidget(_BasePropWidget):
     """Gliding pixel paper airplane toy (纸飞机) that swoops across the desktop."""
 
+    interacted = Signal()
+
     def __init__(
         self,
         sprite_cache: SpriteCache,
@@ -735,6 +763,8 @@ class PaperPlaneWidget(_BasePropWidget):
             self._last_drag_pos = gpos
             self._drag_vx = 0.0
             self._drag_vy = 0.0
+            self._age = min(self._age, self._max_age - 9.0)
+            self.interacted.emit()
             event.accept()
 
     def mouseMoveEvent(self, event) -> None:
@@ -1040,3 +1070,478 @@ class SoapBubbleWidget(_BasePropWidget):
         painter.translate(cx, cy)
         painter.scale(sx, sy)
         painter.drawPixmap(-self.pix.width() // 2, -self.pix.height() // 2, self.pix)
+
+
+class SmallGiftWidget(_BasePropWidget):
+    """Tiny treasure (flower/shell/acorn/feather) that 小白 proudly brings beside itself."""
+
+    collected = Signal()
+
+    def __init__(
+        self,
+        sprite_cache: SpriteCache,
+        gift_kind: str,
+        target_x: int,
+        ground_y: int,
+        scale: int = 3,
+    ) -> None:
+        super().__init__()
+        self.sprite_cache = sprite_cache
+        valid_kinds = ("gift_flower", "gift_shell", "gift_acorn", "gift_feather")
+        self.gift_kind = gift_kind if gift_kind in valid_kinds else "gift_flower"
+        self.scale_factor = max(2, scale)
+        self.ground_y = ground_y
+        self.finished = False
+        self._age = 0.0
+        self._max_age = 22.0
+
+        self.pix = self.sprite_cache.get_prop_pixmap(self.gift_kind, self.scale_factor)
+        self._w = self.pix.width() + 28
+        self._h = self.pix.height() + 28
+        self.resize(self._w, self._h)
+
+        self.pos_x = float(target_x) - self._w / 2.0
+        self.pos_y = float(ground_y - self._h + 2)
+        self.move(int(self.pos_x), int(self.pos_y))
+        self.setCursor(Qt.PointingHandCursor)
+        self.show()
+
+    @property
+    def screen_x(self) -> float:
+        return self.pos_x + self._w / 2.0
+
+    def mousePressEvent(self, event) -> None:
+        if event.button() == Qt.LeftButton and not self.finished:
+            self.finished = True
+            self.hide()
+            self.collected.emit()
+            event.accept()
+
+    def step(self, dt: float) -> None:
+        if self.finished:
+            return
+        self._age += dt
+        if self._age >= self._max_age:
+            self.finished = True
+            return
+        self.update()
+
+    def paintEvent(self, _event) -> None:
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.Antialiasing, True)
+        if self._age > self._max_age - 1.5:
+            painter.setOpacity(max(0.0, (self._max_age - self._age) / 1.5))
+
+        bob = math.sin(self._age * 3.4) * 2.5
+        pulse = 0.5 + 0.5 * math.sin(self._age * 4.6)
+
+        # Ground shadow
+        painter.setPen(Qt.NoPen)
+        painter.setBrush(QColor(20, 16, 26, 65))
+        painter.drawEllipse(
+            QPointF(self._w / 2.0, self._h - 6.0), self.pix.width() * 0.38, 3.2
+        )
+
+        # Soft inviting sparkle halo
+        painter.setBrush(QColor(255, 240, 160, int(35 + 45 * pulse)))
+        painter.drawEllipse(
+            QPointF(self._w / 2.0, self._h / 2.0 + bob * 0.5),
+            self.pix.width() * 0.62,
+            self.pix.height() * 0.62,
+        )
+
+        x = (self._w - self.pix.width()) // 2
+        y = int(self._h - 8 - self.pix.height() + bob)
+        painter.drawPixmap(x, y, self.pix)
+
+
+class CanWidget(_BasePropWidget):
+    """Sealed fish tin can that pops open after 3 friendly user clicks!"""
+
+    tapped = Signal(int)  # remaining clicks
+    opened_signal = Signal()
+
+    def __init__(
+        self,
+        sprite_cache: SpriteCache,
+        target_x: int,
+        ground_y: int,
+        scale: int = 3,
+    ) -> None:
+        super().__init__()
+        self.sprite_cache = sprite_cache
+        self.scale_factor = max(2, scale)
+        self.ground_y = ground_y
+        self.finished = False
+        self.opened = False
+        self.clicks_needed = 3
+        self.clicks = 0
+        self._shake = 0.0
+        self._age = 0.0
+        self._max_age = 22.0
+
+        self.closed_pix = self.sprite_cache.get_prop_pixmap("prop_can_closed", self.scale_factor)
+        self.open_pix = self.sprite_cache.get_prop_pixmap("prop_can_open", self.scale_factor)
+        self._w = max(self.closed_pix.width(), self.open_pix.width()) + 30
+        self._h = max(self.closed_pix.height(), self.open_pix.height()) + 24
+        self.resize(self._w, self._h)
+
+        self.pos_x = float(target_x) - self._w / 2.0
+        self.pos_y = float(ground_y - self._h + 2)
+        self.move(int(self.pos_x), int(self.pos_y))
+        self.setCursor(Qt.PointingHandCursor)
+        self.show()
+
+    @property
+    def screen_x(self) -> float:
+        return self.pos_x + self._w / 2.0
+
+    def click_can(self) -> None:
+        """Advance opening progress (also callable directly in headless tests)."""
+        if self.opened or self.finished:
+            return
+        self.clicks += 1
+        self._shake = 1.0
+        self._age = min(self._age, self._max_age - 12.0)
+        rem = max(0, self.clicks_needed - self.clicks)
+        if rem <= 0:
+            self.opened = True
+            self.unsetCursor()
+            self._max_age = self._age + 12.0
+            self.opened_signal.emit()
+        else:
+            self.tapped.emit(rem)
+        self.update()
+
+    def mousePressEvent(self, event) -> None:
+        if event.button() == Qt.LeftButton and not self.opened and not self.finished:
+            self.click_can()
+            event.accept()
+
+    def step(self, dt: float) -> None:
+        if self.finished:
+            return
+        self._age += dt
+        if self._age >= self._max_age:
+            self.finished = True
+            return
+        if self._shake > 0.0:
+            self._shake = max(0.0, self._shake - dt * 4.2)
+        self.update()
+
+    def paintEvent(self, _event) -> None:
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.Antialiasing, True)
+        if self._age > self._max_age - 1.5:
+            painter.setOpacity(max(0.0, (self._max_age - self._age) / 1.5))
+
+        pix = self.open_pix if self.opened else self.closed_pix
+        painter.setPen(Qt.NoPen)
+        painter.setBrush(QColor(20, 16, 26, 72))
+        painter.drawEllipse(
+            QPointF(self._w / 2.0, self._h - 6.0), pix.width() * 0.42, 3.5
+        )
+
+        shake_dx = math.sin(self._shake * math.pi * 6.0) * 4.5 * self._shake
+        x = int((self._w - pix.width()) / 2.0 + shake_dx)
+        y = int(self._h - 7.0 - pix.height())
+        painter.drawPixmap(x, y, pix)
+
+        # Tiny inviting progress pips when sealed
+        if not self.opened:
+            dot_y = max(4.0, y - 9.0)
+            start_x = self._w / 2.0 - (self.clicks_needed - 1) * 5.0
+            for i in range(self.clicks_needed):
+                filled = i < self.clicks
+                painter.setPen(QPen(QColor("#263842"), 1.0))
+                painter.setBrush(QColor("#ffd94a" if filled else "#ffffff"))
+                painter.drawEllipse(QPointF(start_x + i * 10.0, dot_y), 3.0, 3.0)
+
+
+class BellBallWidget(_BasePropWidget):
+    """Bouncy golden jingle ball the user can toss for 小白 to sprint & fetch back!"""
+
+    interacted = Signal()
+    thrown_by_user = Signal(float)  # origin screen X to bring the ball back to
+
+    def __init__(
+        self,
+        sprite_cache: SpriteCache,
+        start_x: int,
+        ground_y: int,
+        scale: int = 3,
+    ) -> None:
+        super().__init__()
+        self.sprite_cache = sprite_cache
+        self.ground_y = ground_y
+        self.scale_factor = max(2, scale)
+        self.finished = False
+        self.carried_by_cat = False
+        self._age = 0.0
+        self._max_age = 24.0
+        self.angle = 0.0
+
+        self.pixmap = self.sprite_cache.get_prop_pixmap("bell_ball", self.scale_factor)
+        self._w = self.pixmap.width() + 26
+        self._h = self.pixmap.height() + 20
+        self.resize(self._w, self._h)
+
+        self.pos_x = float(start_x) - self._w / 2.0
+        self.pos_y = float(ground_y - self._h + 2)
+        self.vx = 0.0
+        self.vy = 0.0
+        self._dragging = False
+        self._drag_moved = False
+        self._drag_start = QPoint()
+        self._drag_offset = QPoint()
+        self._last_drag = QPoint()
+        self._last_drag_t = time.perf_counter()
+        self._drag_vx = 0.0
+        self._drag_vy = 0.0
+        self.move(int(self.pos_x), int(self.pos_y))
+        self.setCursor(Qt.OpenHandCursor)
+        self.show()
+
+    @property
+    def screen_x(self) -> float:
+        return self.pos_x + self._w / 2.0
+
+    @property
+    def screen_y(self) -> float:
+        return self.pos_y + self._h / 2.0
+
+    def bat(self, vx: float, vy: float = -220.0) -> None:
+        self.carried_by_cat = False
+        self.vx = max(-620.0, min(620.0, vx))
+        self.vy = vy
+
+    def follow_cat_mouth(self, mouth_x: float, mouth_y: float) -> None:
+        self.carried_by_cat = True
+        self.vx = 0.0
+        self.vy = 0.0
+        self.pos_x = mouth_x - self._w / 2.0
+        self.pos_y = mouth_y - self._h / 2.0
+        self.move(int(self.pos_x), int(self.pos_y))
+        self.update()
+
+    def drop_at(self, drop_x: float) -> None:
+        self.carried_by_cat = False
+        self.pos_x = drop_x - self._w / 2.0
+        self.vy = -120.0
+        self.vx = 0.0
+        self.move(int(self.pos_x), int(self.pos_y))
+        self.update()
+
+    def mousePressEvent(self, event) -> None:
+        if event.button() == Qt.LeftButton:
+            self.carried_by_cat = False
+            self._dragging = True
+            self._drag_moved = False
+            gp = event.globalPosition().toPoint()
+            self._drag_start = gp
+            self._last_drag = gp
+            self._drag_offset = gp - self.pos()
+            self._last_drag_t = time.perf_counter()
+            self._drag_vx = 0.0
+            self._drag_vy = 0.0
+            self._age = min(self._age, self._max_age - 14.0)
+            self.setCursor(Qt.ClosedHandCursor)
+            self.interacted.emit()
+            event.accept()
+
+    def mouseMoveEvent(self, event) -> None:
+        if self._dragging:
+            gp = event.globalPosition().toPoint()
+            now = time.perf_counter()
+            dt = max(0.004, now - self._last_drag_t)
+            self._drag_vx = self._drag_vx * 0.4 + ((gp.x() - self._last_drag.x()) / dt) * 0.6
+            self._drag_vy = self._drag_vy * 0.4 + ((gp.y() - self._last_drag.y()) / dt) * 0.6
+            self._last_drag = gp
+            self._last_drag_t = now
+            if (gp - self._drag_start).manhattanLength() > 5:
+                self._drag_moved = True
+            new_pos = gp - self._drag_offset
+            self.pos_x = float(new_pos.x())
+            self.pos_y = float(new_pos.y())
+            self.move(new_pos)
+            self._age = min(self._age, self._max_age - 14.0)
+            event.accept()
+
+    def mouseReleaseEvent(self, event) -> None:
+        if event.button() == Qt.LeftButton and self._dragging:
+            self._dragging = False
+            self.setCursor(Qt.OpenHandCursor)
+            origin_x = float(self._drag_start.x())
+            if self._drag_moved:
+                self.bat(self._drag_vx * 0.9, max(-720.0, min(380.0, self._drag_vy * 0.8)))
+            else:
+                avail = _available_geometry()
+                dir_sign = 1.0 if self.screen_x < avail.center().x() else -1.0
+                self.bat(dir_sign * 420.0, -320.0)
+            self.thrown_by_user.emit(origin_x)
+            event.accept()
+
+    def step(self, dt: float) -> None:
+        if self._dragging or self.carried_by_cat:
+            self.update()
+            return
+        self._age += dt
+        if self._age >= self._max_age:
+            self.finished = True
+            return
+
+        avail = _available_geometry()
+        floor_top = float(self.ground_y - self._h + 4)
+
+        self.vy += 1200.0 * dt
+        self.pos_x += self.vx * dt
+        self.pos_y += self.vy * dt
+
+        min_x = float(avail.left() - 6)
+        max_x = float(avail.right() - self._w + 6)
+        if self.pos_x < min_x:
+            self.pos_x = min_x
+            self.vx = abs(self.vx) * 0.72
+        elif self.pos_x > max_x:
+            self.pos_x = max_x
+            self.vx = -abs(self.vx) * 0.72
+
+        if self.pos_y >= floor_top:
+            self.pos_y = floor_top
+            if abs(self.vy) > 120.0:
+                self.vy = -self.vy * 0.52
+            else:
+                self.vy = 0.0
+            self.vx *= max(0.0, 1.0 - 0.9 * dt)
+
+        radius = max(10.0, self.pixmap.width() / 2.0)
+        self.angle += (self.vx * dt / radius) * (180.0 / math.pi)
+        self.move(int(self.pos_x), int(self.pos_y))
+        self.update()
+
+    def paintEvent(self, _event) -> None:
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.Antialiasing, True)
+        if not self.carried_by_cat and self._age > self._max_age - 1.4:
+            painter.setOpacity(max(0.0, (self._max_age - self._age) / 1.4))
+
+        if not self.carried_by_cat:
+            floor_top = self.ground_y - self._h + 4
+            height_above = max(0.0, floor_top - self.pos_y)
+            shadow_scale = max(0.3, 1.0 - height_above / 240.0)
+            painter.setPen(Qt.NoPen)
+            painter.setBrush(QColor(20, 16, 26, int(68 * shadow_scale)))
+            painter.drawEllipse(
+                QPointF(self._w / 2.0, self._h - 6.0),
+                (self.pixmap.width() * 0.36) * shadow_scale,
+                3.4 * shadow_scale,
+            )
+
+        cx = self._w / 2.0
+        cy = self._h - 6.0 - self.pixmap.height() / 2.0
+        painter.save()
+        painter.translate(cx, cy)
+        painter.rotate(self.angle)
+        painter.drawPixmap(
+            -self.pixmap.width() // 2,
+            -self.pixmap.height() // 2,
+            self.pixmap,
+        )
+        painter.restore()
+
+
+class RainCloudWidget(_BasePropWidget):
+    """Floating drizzle cloud above 小白; clicking it pops a pastel pixel rainbow!"""
+
+    cleared = Signal()
+
+    def __init__(self, sprite_cache: SpriteCache, scale: int = 3) -> None:
+        super().__init__()
+        self.sprite_cache = sprite_cache
+        self.scale_factor = max(2, scale)
+        self.finished = False
+        self.rainbow_mode = False
+        self._age = 0.0
+        self._rainbow_age = 0.0
+        self._max_age = 20.0
+
+        self.cloud_pix = self.sprite_cache.get_prop_pixmap("rain_cloud", self.scale_factor)
+        self.rainbow_pix = self.sprite_cache.get_prop_pixmap("rainbow", self.scale_factor)
+        self._w = max(self.cloud_pix.width(), self.rainbow_pix.width()) + 26
+        self._h = max(self.cloud_pix.height(), self.rainbow_pix.height()) + 44
+        self.resize(self._w, self._h)
+
+        self.pos_x = 0.0
+        self.pos_y = 0.0
+        self.setCursor(Qt.PointingHandCursor)
+        self.show()
+
+    def follow_anchor(self, center_x: float, head_top_y: float) -> None:
+        self.pos_x = center_x - self._w / 2.0
+        self.pos_y = head_top_y - self._h + 26.0
+        self.move(int(self.pos_x), int(self.pos_y))
+
+    def clear_into_rainbow(self) -> None:
+        if self.rainbow_mode or self.finished:
+            return
+        self.rainbow_mode = True
+        self._rainbow_age = 0.0
+        self.unsetCursor()
+        self.cleared.emit()
+        self.update()
+
+    def mousePressEvent(self, event) -> None:
+        if event.button() == Qt.LeftButton and not self.rainbow_mode and not self.finished:
+            self.clear_into_rainbow()
+            event.accept()
+
+    def step(self, dt: float) -> None:
+        if self.finished:
+            return
+        self._age += dt
+        if self.rainbow_mode:
+            self._rainbow_age += dt
+            if self._rainbow_age >= 3.5:
+                self.finished = True
+        elif self._age >= self._max_age:
+            self.finished = True
+        self.update()
+
+    def paintEvent(self, _event) -> None:
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.Antialiasing, True)
+
+        if self.rainbow_mode:
+            if self._rainbow_age > 2.4:
+                painter.setOpacity(max(0.0, (3.5 - self._rainbow_age) / 1.1))
+            bob = math.sin(self._rainbow_age * 3.0) * 2.5
+            rx = (self._w - self.rainbow_pix.width()) // 2
+            ry = int(10 + bob)
+            painter.drawPixmap(rx, ry, self.rainbow_pix)
+            # Subtle pastel shimmer dots around rainbow
+            painter.setPen(Qt.NoPen)
+            for i in range(4):
+                phase = (self._rainbow_age * 2.4 + i * 0.25) % 1.0
+                sx = rx + (i + 0.5) * (self.rainbow_pix.width() / 4.0)
+                sy = ry + 6 + math.sin(phase * math.tau) * 5.0
+                painter.setBrush(QColor(255, 250, 200, int(120 + 120 * math.sin(phase * math.pi))))
+                painter.drawRect(int(sx), int(sy), 3, 3)
+            return
+
+        if self._age > self._max_age - 1.6:
+            painter.setOpacity(max(0.0, (self._max_age - self._age) / 1.6))
+
+        bob = math.sin(self._age * 2.4) * 2.0
+        cx = (self._w - self.cloud_pix.width()) // 2
+        cy = int(8 + bob)
+        painter.drawPixmap(cx, cy, self.cloud_pix)
+
+        # Tiny falling sky-blue pixel raindrops below cloud
+        painter.setPen(Qt.NoPen)
+        painter.setBrush(QColor("#80cfff"))
+        drop_base_y = cy + self.cloud_pix.height() - 4
+        for i in range(5):
+            phase = (self._age * 1.9 + i * 0.21) % 1.0
+            dx = cx + 8 + i * ((self.cloud_pix.width() - 16) / 4.0)
+            dy = drop_base_y + phase * 32.0
+            painter.drawRect(int(dx), int(dy), 2, 6)

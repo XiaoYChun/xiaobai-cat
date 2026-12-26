@@ -29,11 +29,15 @@ from .particles import ParticleSystem
 from .sound_fx import MEOW_ANNOYED, MEOW_BONK, MEOW_DIZZY, MEOW_PLAY, MEOW_SOFT, MEOW_TOSS, SoundBank
 from .sprites import ACCESSORIES, HEAD_ANCHORS, PIN_PROPS, SKINS, SpriteCache
 from .world_props import (
+    BellBallWidget,
     ButterflyWidget,
+    CanWidget,
     FoodWidget,
     GiftWidget,
     PaperPlaneWidget,
     PlaybarWidget,
+    RainCloudWidget,
+    SmallGiftWidget,
     SoapBubbleWidget,
     TeaserWandWidget,
     YarnBallWidget,
@@ -77,6 +81,12 @@ class PetState(Enum):
     WALK_TO_FOOD = auto()
     EATING = auto()
     WALK_TO_GIFT = auto()
+    OFFER_GIFT = auto()
+    HIGH_FIVE = auto()
+    TOAST_TEA = auto()
+    INSPECT_CAN = auto()
+    FETCH_BALL = auto()
+    RAIN_SHELTER = auto()
     HAPPY = auto()
     TRICK = auto()
 
@@ -156,7 +166,23 @@ ANNOYED_CLICK_EMOTES = [
     "(＞﹏＜)",
 ]
 
-EVENT_KEYS = ["butterfly", "yarn", "plane", "bubble", "box", "gift", "wand", "meteor", "nap_chain"]
+EVENT_KEYS = [
+    "butterfly",
+    "yarn",
+    "plane",
+    "bubble",
+    "box",
+    "gift",
+    "wand",
+    "meteor",
+    "nap_chain",
+    "bring_gift",
+    "high_five",
+    "toast_tea",
+    "can_food",
+    "fetch_ball",
+    "rain_cloud",
+]
 
 MENU_STYLE = """
 QMenu {
@@ -281,6 +307,11 @@ class PetWidget(QWidget):
         self._plane_bats_left = 0
         self._chain_nap = False
         self._break_chain_tea = False
+        self._post_stretch_state: PetState | None = None
+        self._post_stretch_duration = 0.0
+        self._fetch_phase = "wait"  # "wait" | "chase" | "return"
+        self._fetch_return_x = 0.0
+        self._box_wiggle_timer = 0.0
         self._meteor_waves = 0
         self._meteor_timer = 0.0
         self._event_cooldown = self.rng.uniform(35.0, 65.0)
@@ -367,6 +398,10 @@ class PetWidget(QWidget):
         self.active_wand: TeaserWandWidget | None = None
         self.active_paper_plane: PaperPlaneWidget | None = None
         self.active_bubble: SoapBubbleWidget | None = None
+        self.active_small_gift: SmallGiftWidget | None = None
+        self.active_can: CanWidget | None = None
+        self.active_bell_ball: BellBallWidget | None = None
+        self.active_rain_cloud: RainCloudWidget | None = None
         self.playbar: PlaybarWidget | None = None
 
         # Particles
@@ -740,9 +775,11 @@ class PetWidget(QWidget):
         self.clear_paper_plane()
         self._toy_sound_active = user_initiated
         floor_y = self._current_surface_bottom_y()
-        self.active_paper_plane = PaperPlaneWidget(
+        plane = PaperPlaneWidget(
             self.sprite_cache, floor_y, scale=max(2, self.scale_factor - 1)
         )
+        plane.interacted.connect(self._on_prop_interacted)
+        self.active_paper_plane = plane
         if self.state not in (PetState.DRAGGED, PetState.FALLING):
             self.pos_y = self._current_floor_y()
             self._plane_bats_left = self.rng.randint(3, 5)
@@ -779,6 +816,126 @@ class PetWidget(QWidget):
         if self.state == PetState.CHASE_BUBBLE:
             self._enter_state(PetState.HAPPY, 1.5)
             self.emote("(★ω★) ✧", 1.8)
+
+    def _on_wand_taken_over(self) -> None:
+        self.manual_wand_enabled = True
+        self._toy_sound_active = True
+        self._wand_swats = 0
+        self.state_timer = 9999.0
+        self._enter_state(PetState.PLAY_WAND, 9999.0)
+        self.sounds.play("chime")
+        self.particles.spawn_sparkle(self._canvas_w / 2.0, self._sprite_rect().top(), 6)
+        self.emote("(★ω★)!", 1.8)
+        self.settings_changed.emit()
+
+    def _on_prop_interacted(self) -> None:
+        self._toy_sound_active = True
+        if self.state in (PetState.PLAY_YARN, PetState.CHASE_PLANE, PetState.FETCH_BALL):
+            self.state_timer = max(self.state_timer, 12.0)
+        self.sounds.play("pop", cooldown=0.25, volume_scale=0.85)
+
+    def _on_small_gift_collected(self) -> None:
+        self.clear_small_gift()
+        self.mood = min(100.0, self.mood + 14.0)
+        self.sounds.play("chime")
+        self.sounds.play_random(MEOW_SOFT, cooldown=0.20, volume_scale=0.95)
+        self.particles.spawn_heart(self._canvas_w / 2.0, self._sprite_rect().top() + 4)
+        self.particles.spawn_sparkle(self._canvas_w / 2.0, self._sprite_rect().top() + 8, 7)
+        self._enter_state(PetState.HAPPY, 2.0)
+        self.emote("(≧◡≦) ♡", 2.4)
+
+    def _on_can_tapped(self, remaining: int) -> None:
+        self.sounds.play("pop", cooldown=0.14, volume_scale=1.0)
+        self.squash_x = 0.92
+        self.squash_y = 1.10
+        self.particles.spawn_sparkle(self._canvas_w / 2.0, self._sprite_rect().top() + 8, 3)
+        self.emote("(★ω★)" if remaining == 1 else "(・ω・)!", 1.2)
+
+    def _on_can_opened(self) -> None:
+        self.mood = min(100.0, self.mood + 12.0)
+        self.sounds.play("chime")
+        self.sounds.play_random(MEOW_PLAY, cooldown=0.18, volume_scale=1.0)
+        self.particles.spawn_confetti(self._canvas_w / 2.0, self._sprite_rect().top() + 18, 16)
+        self.particles.spawn_sparkle(self._canvas_w / 2.0, self._sprite_rect().top(), 6)
+        self._enter_state(PetState.EATING, 2.8)
+        self._eat_bite_timer = 0.72
+        self.emote(self.rng.choice(EAT_EMOTES), 2.5)
+
+    def _on_bell_ball_thrown(self, origin_x: float) -> None:
+        self._toy_sound_active = True
+        self._fetch_return_x = origin_x
+        self._fetch_phase = "chase"
+        self.state_timer = 18.0
+        self._enter_state(PetState.FETCH_BALL, 18.0)
+        self.sounds.play_random(MEOW_PLAY, cooldown=0.20, volume_scale=1.0)
+        self.particles.spawn_exclaim(self._canvas_w / 2.0, self._sprite_rect().top() - 8)
+        self.emote("(★ω★)!", 1.6)
+
+    def _on_rain_cloud_cleared(self) -> None:
+        self.mood = min(100.0, self.mood + 16.0)
+        self.sounds.play("chime")
+        self.sounds.play_random(MEOW_SOFT, cooldown=0.20, volume_scale=0.98)
+        self.particles.spawn_sparkle(self._canvas_w / 2.0, self._sprite_rect().top(), 9)
+        self.particles.spawn_heart(self._canvas_w / 2.0, self._sprite_rect().top() + 6)
+        self._enter_state(PetState.HAPPY, 2.4)
+        self.emote("✧(ˊᗜˋ*)✧", 2.6)
+
+    def _wake_from_rest(
+        self,
+        after_state: PetState = PetState.IDLE,
+        after_duration: float = 45.0,
+        user_initiated: bool = False,
+    ) -> bool:
+        """Organic waking transition: ~65% chance to stretch before resuming activity."""
+        self._use_cushion = False
+        self._chain_nap = False
+        if self.rng.random() < 0.65:
+            self._post_stretch_state = after_state
+            self._post_stretch_duration = after_duration
+            self._enter_state(PetState.STRETCH, 2.2)
+            if user_initiated:
+                self.sounds.play("stretch", cooldown=0.25, volume_scale=0.9)
+            self.emote("〜(￣▽￣〜)", 2.0, style="thought")
+            return True
+        self._post_stretch_state = None
+        self._post_stretch_duration = 0.0
+        self._enter_state(after_state, after_duration)
+        return False
+
+    def _after_meal_transition(self) -> None:
+        """Post-meal natural flow: ~50% chance to wash face/groom after eating."""
+        if self.rng.random() < 0.50:
+            self._enter_state(PetState.GROOM, self.rng.uniform(8.0, 14.0))
+            self.emote("(*^ω^*) ♪", 2.1)
+        else:
+            self._enter_state(PetState.HAPPY, 1.6)
+            self.emote("(๑´ڡ`๑) ♡", 2.4)
+
+    def _after_energetic_burst(self) -> None:
+        """Cool down naturally after zoomies, tail-chasing, tricks, or fetching."""
+        self.vx = 0.0
+        roll = self.rng.random()
+        if roll < 0.45:
+            self._enter_state(PetState.SIT, self.rng.uniform(75.0, 150.0))
+            self.emote("(⁄ ⁄•⁄ω⁄•⁄ ⁄)", 2.0, style="thought")
+        elif roll < 0.75:
+            self._enter_state(PetState.GROOM, self.rng.uniform(8.0, 14.0))
+            self.emote("(*^ω^*) ♪", 2.0)
+        else:
+            self._steam_timer = 0.15
+            self._enter_state(PetState.TEA_TIME, self.rng.uniform(60.0, 120.0))
+            self.emote("(*¯︶¯*) ☕", 2.2, style="thought")
+
+    def _teacup_hit_rect(self) -> QRect:
+        srect = self._sprite_rect()
+        ps = max(2, self.scale_factor - 1)
+        tpix = self.sprite_cache.get_prop_pixmap("prop_teacup", ps)
+        cup_x = (
+            srect.right() - self.scale_factor * 2
+            if not self.facing_left
+            else srect.left() - tpix.width() + self.scale_factor * 2
+        )
+        return QRect(int(cup_x), int(srect.bottom() - tpix.height()), tpix.width(), tpix.height()).adjusted(-10, -10, 10, 10)
 
     def trigger_break_reminder(self, user_initiated: bool = False) -> None:
         if self.state in (PetState.DRAGGED, PetState.FALLING):
@@ -865,9 +1022,10 @@ class PetWidget(QWidget):
             self.sounds.play("pop", cooldown=0.25, volume_scale=0.85)
             self.emote("(★ω★)", 2.2, style="thought")
         elif action == "tail_chase":
-            self._tail_chase_dir = -1.0 if self.facing_left else 1.0
+            self.facing_left = False
+            self._tail_chase_dir = 1.0
             self._tail_chase_leg_time = 0.48
-            self.vx = self._tail_chase_dir * 210.0
+            self.vx = 0.0
             self._enter_state(PetState.TAIL_CHASE, self.rng.uniform(4.5, 6.5))
             self.sounds.play_random(MEOW_PLAY, cooldown=0.20, volume_scale=0.98)
             self.emote("(ﾉ≧∀≦)ﾉ", 2.0)
@@ -999,9 +1157,11 @@ class PetWidget(QWidget):
             self.clear_yarn()
             offset = 170 if cx < avail.center().x() else -170
             start_x = int(max(avail.left() + 80, min(avail.right() - 80, cx + offset)))
-            self.active_yarn = YarnBallWidget(
+            yarn = YarnBallWidget(
                 self.sprite_cache, start_x, floor_y, scale=max(2, self.scale_factor - 1)
             )
+            yarn.interacted.connect(self._on_prop_interacted)
+            self.active_yarn = yarn
             self.pos_y = self._current_floor_y()
             self._yarn_bats_left = self.rng.randint(3, 5)
             self._enter_state(PetState.PLAY_YARN, 14.0)
@@ -1021,7 +1181,8 @@ class PetWidget(QWidget):
             self.vx = 0.0
             self.vy = 0.0
             self._box_hovering = False
-            self._enter_state(PetState.BOX, self.rng.uniform(10.0, 15.0))
+            self._box_wiggle_timer = 2.0
+            self._enter_state(PetState.BOX, self.rng.uniform(14.0, 20.0))
             self.particles.spawn_sparkle(self._canvas_w / 2.0, self._sprite_rect().center().y(), 7)
             if user_initiated:
                 self.sounds.play_random(MEOW_PLAY, cooldown=0.22, volume_scale=0.95)
@@ -1046,13 +1207,15 @@ class PetWidget(QWidget):
             self.clear_wand()
             offset = 140 if cx < avail.center().x() else -140
             start_x = int(max(avail.left() + 100, min(avail.right() - 100, cx + offset)))
-            self.active_wand = TeaserWandWidget(
+            wand = TeaserWandWidget(
                 self.sprite_cache,
                 start_x,
                 floor_y,
                 manual_mode=False,
                 scale=max(2, self.scale_factor - 1),
             )
+            wand.taken_over.connect(self._on_wand_taken_over)
+            self.active_wand = wand
             self.pos_y = self._current_floor_y()
             self._wand_swats = 0
             self._pounce_cooldown = 1.0
@@ -1079,6 +1242,96 @@ class PetWidget(QWidget):
             self._chain_nap = True
             self._enter_state(PetState.STRETCH, 2.2)
             self.emote("〜(￣▽￣〜)", 2.0, style="thought")
+
+        elif event_name == "bring_gift":
+            self.clear_small_gift()
+            offset = 78 if cx < avail.center().x() else -78
+            target_x = int(max(avail.left() + 60, min(avail.right() - 60, cx + offset)))
+            self.facing_left = offset < 0
+            kind = self.rng.choice(["gift_flower", "gift_shell", "gift_acorn", "gift_feather"])
+            gift = SmallGiftWidget(
+                self.sprite_cache, kind, target_x, floor_y, scale=max(2, self.scale_factor - 1)
+            )
+            gift.collected.connect(self._on_small_gift_collected)
+            self.active_small_gift = gift
+            self.pos_y = self._current_floor_y()
+            self.vx = 0.0
+            self._enter_state(PetState.OFFER_GIFT, 20.0)
+            self.particles.spawn_sparkle(self._canvas_w / 2.0, self._sprite_rect().top() + 8, 4)
+            if user_initiated:
+                self.sounds.play_random(MEOW_SOFT, cooldown=0.22, volume_scale=0.92)
+            self.emote("(｡･ω･｡) ✧", 3.0)
+
+        elif event_name == "high_five":
+            self.pos_y = self._current_floor_y()
+            self.vx = 0.0
+            self.vy = 0.0
+            self._enter_state(PetState.HIGH_FIVE, self.rng.uniform(16.0, 20.0))
+            self.particles.spawn_sparkle(self._canvas_w / 2.0 + 20, self._sprite_rect().top() + 12, 4)
+            if user_initiated:
+                self.sounds.play_random(MEOW_PLAY, cooldown=0.22, volume_scale=0.95)
+            self.emote("(・ω・)ﾉ", 3.2)
+
+        elif event_name == "toast_tea":
+            self.pos_y = self._current_floor_y()
+            self.vx = 0.0
+            self.vy = 0.0
+            self._steam_timer = 0.1
+            self._enter_state(PetState.TOAST_TEA, self.rng.uniform(18.0, 24.0))
+            if user_initiated:
+                self.sounds.play_random(MEOW_SOFT, cooldown=0.22, volume_scale=0.92)
+            self.emote("(*¯︶¯*) ☕", 3.2)
+
+        elif event_name == "can_food":
+            self.clear_can()
+            offset = 76 if cx < avail.center().x() else -76
+            target_x = int(max(avail.left() + 60, min(avail.right() - 60, cx + offset)))
+            self.facing_left = offset < 0
+            can = CanWidget(
+                self.sprite_cache, target_x, floor_y, scale=max(2, self.scale_factor - 1)
+            )
+            can.tapped.connect(self._on_can_tapped)
+            can.opened_signal.connect(self._on_can_opened)
+            self.active_can = can
+            self.pos_y = self._current_floor_y()
+            self.vx = 0.0
+            self._enter_state(PetState.INSPECT_CAN, 22.0)
+            if user_initiated:
+                self.sounds.play("pop", cooldown=0.20, volume_scale=0.9)
+            self.emote("(・ω・)?", 2.8, style="thought")
+
+        elif event_name == "fetch_ball":
+            self.clear_bell_ball()
+            offset = 88 if cx < avail.center().x() else -88
+            start_x = int(max(avail.left() + 70, min(avail.right() - 70, cx + offset)))
+            self.facing_left = offset < 0
+            ball = BellBallWidget(
+                self.sprite_cache, start_x, floor_y, scale=max(2, self.scale_factor - 1)
+            )
+            ball.interacted.connect(self._on_prop_interacted)
+            ball.thrown_by_user.connect(self._on_bell_ball_thrown)
+            self.active_bell_ball = ball
+            self._fetch_phase = "wait"
+            self._fetch_return_x = cx
+            self.pos_y = self._current_floor_y()
+            self.vx = 0.0
+            self._enter_state(PetState.FETCH_BALL, 22.0)
+            if user_initiated:
+                self.sounds.play("chime")
+            self.emote("(*°▽°*) ♪", 2.6)
+
+        elif event_name == "rain_cloud":
+            self.clear_rain_cloud()
+            cloud = RainCloudWidget(self.sprite_cache, scale=max(2, self.scale_factor - 1))
+            cloud.cleared.connect(self._on_rain_cloud_cleared)
+            cloud.follow_anchor(cx, self.pos_y + self._sprite_rect().top())
+            self.active_rain_cloud = cloud
+            self.pos_y = self._current_floor_y()
+            self.vx = 0.0
+            self._enter_state(PetState.RAIN_SHELTER, 20.0)
+            if user_initiated:
+                self.sounds.play_random(MEOW_SOFT, cooldown=0.25, volume_scale=0.88)
+            self.emote("(´・ω・｀)", 3.0, style="thought")
 
     def trigger_trick(self) -> None:
         if self.state in (PetState.DRAGGED, PetState.FALLING):
@@ -1137,6 +1390,22 @@ class PetWidget(QWidget):
         self._delete_prop(self.active_bubble)
         self.active_bubble = None
 
+    def clear_small_gift(self) -> None:
+        self._delete_prop(self.active_small_gift)
+        self.active_small_gift = None
+
+    def clear_can(self) -> None:
+        self._delete_prop(self.active_can)
+        self.active_can = None
+
+    def clear_bell_ball(self) -> None:
+        self._delete_prop(self.active_bell_ball)
+        self.active_bell_ball = None
+
+    def clear_rain_cloud(self) -> None:
+        self._delete_prop(self.active_rain_cloud)
+        self.active_rain_cloud = None
+
     def shutdown(self) -> None:
         self._timer.stop()
         self.clear_food()
@@ -1146,6 +1415,10 @@ class PetWidget(QWidget):
         self.clear_wand()
         self.clear_paper_plane()
         self.clear_bubble()
+        self.clear_small_gift()
+        self.clear_can()
+        self.clear_bell_ball()
+        self.clear_rain_cloud()
         if self.playbar is not None:
             self.playbar.hide()
             self.playbar.deleteLater()
@@ -1270,6 +1543,10 @@ class PetWidget(QWidget):
             and self.active_gift is None
             and self.active_paper_plane is None
             and self.active_bubble is None
+            and self.active_small_gift is None
+            and self.active_can is None
+            and self.active_bell_ball is None
+            and self.active_rain_cloud is None
             and self.state in passive_eligible_states
             and snap.foreground is not None
             and snap.foreground.process_hint != "desktop"
@@ -1292,6 +1569,10 @@ class PetWidget(QWidget):
             and self.active_wand is None
             and self.active_paper_plane is None
             and self.active_bubble is None
+            and self.active_small_gift is None
+            and self.active_can is None
+            and self.active_bell_ball is None
+            and self.active_rain_cloud is None
             and self.state in passive_eligible_states
         ):
             self._event_cooldown -= dt
@@ -1354,6 +1635,25 @@ class PetWidget(QWidget):
             self.active_bubble.step(dt)
             if self.active_bubble.finished:
                 self.clear_bubble()
+        if self.active_small_gift is not None:
+            self.active_small_gift.step(dt)
+            if self.active_small_gift.finished:
+                self.clear_small_gift()
+        if self.active_can is not None:
+            self.active_can.step(dt)
+            if self.active_can.finished:
+                self.clear_can()
+        if self.active_bell_ball is not None:
+            self.active_bell_ball.step(dt)
+            if self.active_bell_ball.finished:
+                self.clear_bell_ball()
+        if self.active_rain_cloud is not None:
+            self.active_rain_cloud.follow_anchor(
+                self._center_screen_x(), self.pos_y + self._sprite_rect().top()
+            )
+            self.active_rain_cloud.step(dt)
+            if self.active_rain_cloud.finished:
+                self.clear_rain_cloud()
 
         # State update
         self._update_state(dt)
@@ -1552,8 +1852,10 @@ class PetWidget(QWidget):
                         else:
                             self.sounds.play_random(MEOW_SOFT, cooldown=0.30, volume_scale=0.92)
                         self.emote(self.rng.choice(PET_EMOTES), 2.1)
+                    elif self.state in (PetState.SLEEP, PetState.LOAF) and self.rng.random() < 0.35:
+                        self._wake_from_rest(PetState.HAPPY, 1.8, user_initiated=True)
                     else:
-                        # Gently purr in place without waking/interrupting LOAF/SLEEP/READING/TEA_TIME
+                        # Gently purr in place without waking/interrupting READING/TEA_TIME/etc.
                         self.squash_x = 1.06
                         self.squash_y = 0.95
                         self.sounds.play("purr", cooldown=0.5, volume_scale=0.80)
@@ -1961,8 +2263,7 @@ class PetWidget(QWidget):
         if self.state == PetState.LOAF:
             self.state_timer -= dt
             if self.state_timer <= 0.0:
-                self._use_cushion = False
-                self._pick_next_idle_state()
+                self._wake_from_rest(PetState.IDLE, 45.0, user_initiated=False)
             return
 
         if self.state == PetState.READING:
@@ -2157,8 +2458,7 @@ class PetWidget(QWidget):
                         1,
                     )
                 if self.state_timer <= 0.0:
-                    self.vx = 0.0
-                    self._enter_state(PetState.IDLE, 2.0)
+                    self._after_energetic_burst()
             return
 
         if self.state == PetState.PLAY_YARN:
@@ -2274,8 +2574,17 @@ class PetWidget(QWidget):
                 self._knead_heart_timer = 3.2
                 self.particles.spawn_heart(self._canvas_w / 2.0, self._sprite_rect().top() + 8)
             if self.state_timer <= 0.0:
-                self._use_cushion = False
-                self._pick_next_idle_state()
+                if self.rng.random() < 0.40:
+                    self._use_cushion = True
+                    if self.rng.random() < 0.55:
+                        self._enter_state(PetState.LOAF, self.rng.uniform(90.0, 180.0))
+                        self.emote("(u_u)", 2.0, style="thought")
+                    else:
+                        self._enter_state(PetState.SLEEP, self.rng.uniform(150.0, 260.0))
+                        self.emote("(－ω－) zzZ", 2.2, style="thought")
+                else:
+                    self._use_cushion = False
+                    self._pick_next_idle_state()
             return
 
         if self.state == PetState.CATNIP:
@@ -2314,40 +2623,129 @@ class PetWidget(QWidget):
 
         if self.state == PetState.TAIL_CHASE:
             self.state_timer -= dt
-            self._tail_chase_leg_time -= dt
-            speed = 210.0
-            self.vx = self._tail_chase_dir * speed
-            self.facing_left = self._tail_chase_dir < 0
+            # True 4-frame 360° spin (never mirror horizontally so 0°->90°->180°->270° is crisp!)
+            self.facing_left = False
+            self.vx = math.cos(self.state_elapsed * 5.2) * 95.0
             self.pos_x += self.vx * dt
+            self._clamp_x_to_surface()
 
-            hit_wall = False
-            if self.pos_x <= min_x:
-                self.pos_x = min_x
-                self._tail_chase_dir = 1.0
-                hit_wall = True
-            elif self.pos_x >= max_x:
-                self.pos_x = max_x
-                self._tail_chase_dir = -1.0
-                hit_wall = True
-
-            if hit_wall or self._tail_chase_leg_time <= 0.0:
-                if not hit_wall:
-                    self._tail_chase_dir = -self._tail_chase_dir
-                self._tail_chase_leg_time = 0.48
-                self.facing_left = self._tail_chase_dir < 0
-                self.squash_x = 0.88
-                self.squash_y = 1.14
+            self._dust_timer -= dt
+            if self._dust_timer <= 0.0:
+                self._dust_timer = 0.35
                 self.particles.spawn_dust(
                     self._canvas_w / 2.0,
                     self._sprite_rect().bottom() - 2,
-                    1.0 if self.facing_left else -1.0,
-                    2,
+                    -1.0 if self.vx >= 0 else 1.0,
+                    1,
                 )
 
             if self.state_timer <= 0.0:
+                self._after_energetic_burst()
+            return
+
+        if self.state == PetState.OFFER_GIFT:
+            self.state_timer -= dt
+            if self.active_small_gift is None or self.state_timer <= 0.0:
+                self.clear_small_gift()
+                self._pick_next_idle_state()
+            return
+
+        if self.state == PetState.HIGH_FIVE:
+            self.state_timer -= dt
+            if self.state_timer <= 0.0:
+                self.emote("(・ω・)", 1.6, style="thought")
+                self._pick_next_idle_state()
+            return
+
+        if self.state == PetState.TOAST_TEA:
+            self.state_timer -= dt
+            self._steam_timer -= dt
+            if self._steam_timer <= 0.0:
+                self._steam_timer = 0.36
+                cup_dx = 34 if not self.facing_left else -34
+                self.particles.spawn_steam(
+                    self._canvas_w / 2.0 + cup_dx,
+                    self._sprite_rect().bottom() - 28,
+                )
+            if self.state_timer <= 0.0:
+                self._enter_state(PetState.TEA_TIME, self.rng.uniform(60.0, 120.0))
+            return
+
+        if self.state == PetState.INSPECT_CAN:
+            self.state_timer -= dt
+            if self.active_can is None or self.state_timer <= 0.0:
+                self.clear_can()
+                self._pick_next_idle_state()
+            return
+
+        if self.state == PetState.FETCH_BALL:
+            self.state_timer -= dt
+            if self.active_bell_ball is None:
+                self._after_energetic_burst()
+                return
+            if self._fetch_phase == "chase":
+                dx = self.active_bell_ball.screen_x - self._center_screen_x()
+                if abs(dx) > 38.0:
+                    speed = 255.0
+                    self.facing_left = dx < 0
+                    self.vx = -speed if self.facing_left else speed
+                    self.pos_x += self.vx * dt
+                    self._clamp_x_to_surface()
+                    self._dust_timer -= dt
+                    if self._dust_timer <= 0.0:
+                        self._dust_timer = 0.12
+                        self.particles.spawn_dust(
+                            self._canvas_w / 2.0,
+                            self._sprite_rect().bottom() - 2,
+                            1.0 if self.facing_left else -1.0,
+                            1,
+                        )
+                else:
+                    self.vx = 0.0
+                    self._fetch_phase = "return"
+                    if self._toy_sound_active:
+                        self.sounds.play("pop", cooldown=0.18, volume_scale=0.92)
+                    self.emote("(๑˃̵ᴗ˂̵)و", 1.2)
+            elif self._fetch_phase == "return":
+                dx = self._fetch_return_x - self._center_screen_x()
+                mouth_x = self._center_screen_x() + (-26 if self.facing_left else 26)
+                mouth_y = self.pos_y + self._sprite_rect().bottom() - 24
+                self.active_bell_ball.follow_cat_mouth(mouth_x, mouth_y)
+                if abs(dx) > 32.0:
+                    speed = 215.0
+                    self.facing_left = dx < 0
+                    self.vx = -speed if self.facing_left else speed
+                    self.pos_x += self.vx * dt
+                    self._clamp_x_to_surface()
+                else:
+                    self.vx = 0.0
+                    self.active_bell_ball.drop_at(self._fetch_return_x)
+                    self._fetch_phase = "wait"
+                    self.mood = min(100.0, self.mood + 15.0)
+                    self.particles.spawn_heart(self._canvas_w / 2.0, self._sprite_rect().top() + 4)
+                    self.particles.spawn_sparkle(self._canvas_w / 2.0, self._sprite_rect().top() + 12, 6)
+                    if self._toy_sound_active:
+                        self.sounds.play("chime")
+                        self.sounds.play_random(MEOW_SOFT, cooldown=0.22, volume_scale=0.95)
+                    self.emote("(≧◡≦) ♪", 2.2)
+            else:
                 self.vx = 0.0
-                self._enter_state(PetState.SIT, self.rng.uniform(90.0, 150.0))
-                self.emote("(⁄ ⁄•⁄ω⁄•⁄ ⁄)", 2.2, style="thought")
+                if self.state_timer <= 0.0:
+                    self.clear_bell_ball()
+                    self._after_energetic_burst()
+                    return
+            if self.state_timer <= 0.0 and self._fetch_phase != "return":
+                self.clear_bell_ball()
+                self._after_energetic_burst()
+            return
+
+        if self.state == PetState.RAIN_SHELTER:
+            self.state_timer -= dt
+            if self.active_rain_cloud is None or self.state_timer <= 0.0:
+                self.clear_rain_cloud()
+                self.squash_x = 1.08
+                self.squash_y = 0.93
+                self._pick_next_idle_state()
             return
 
         if self.state == PetState.CHIN_SCRATCH:
@@ -2471,12 +2869,16 @@ class PetWidget(QWidget):
                     self.mood = min(100.0, self.mood + 15.0)
                     self.particles.spawn_heart(self._canvas_w / 2.0, self._sprite_rect().top())
                     self.sounds.play_random(MEOW_SOFT, cooldown=0.30, volume_scale=0.92)
-                    self.emote("(๑´ڡ`๑) ♡", 2.4)
-                    self._enter_state(PetState.HAPPY, 1.6)
+                    self._after_meal_transition()
                     return
             if self.state_timer <= 0.0:
                 self.clear_food()
-                self._enter_state(PetState.IDLE, 2.0)
+                self.clear_can()
+                self.fullness = min(100.0, self.fullness + 25.0)
+                self.mood = min(100.0, self.mood + 15.0)
+                self.particles.spawn_heart(self._canvas_w / 2.0, self._sprite_rect().top())
+                self.sounds.play_random(MEOW_SOFT, cooldown=0.30, volume_scale=0.92)
+                self._after_meal_transition()
             return
 
         if self.state == PetState.GROOM:
@@ -2493,7 +2895,13 @@ class PetWidget(QWidget):
         if self.state == PetState.STRETCH:
             self.state_timer -= dt
             if self.state_timer <= 0.0:
-                if self._break_chain_tea:
+                if self._post_stretch_state is not None:
+                    next_st = self._post_stretch_state
+                    next_dur = self._post_stretch_duration
+                    self._post_stretch_state = None
+                    self._post_stretch_duration = 0.0
+                    self._enter_state(next_st, next_dur)
+                elif self._break_chain_tea:
                     self._break_chain_tea = False
                     self._steam_timer = 0.15
                     self._enter_state(PetState.TEA_TIME, 120.0)
@@ -2518,6 +2926,11 @@ class PetWidget(QWidget):
 
         if self.state == PetState.BOX:
             self.state_timer -= dt
+            self._box_wiggle_timer -= dt
+            if self._box_wiggle_timer <= 0.0:
+                self._box_wiggle_timer = self.rng.uniform(2.2, 3.6)
+                self.squash_x = 1.07
+                self.squash_y = 0.94
             if self.state_timer <= 0.0:
                 self._box_hovering = False
                 self.vy = -260.0
@@ -2547,9 +2960,7 @@ class PetWidget(QWidget):
                 )
             self.state_timer -= dt
             if self.state_timer <= 0.0:
-                self._chain_nap = False
-                self._enter_state(PetState.STRETCH, 2.0)
-                self.emote("(´〜｀*)", 1.8, style="thought")
+                self._wake_from_rest(PetState.IDLE, 45.0, user_initiated=False)
             return
 
         if self.state == PetState.CHASE:
@@ -2688,9 +3099,10 @@ class PetWidget(QWidget):
             self.vx = 0.0
             self._enter_state(PetState.GROOM, self.rng.uniform(12.0, 22.0))
         elif roll < 0.91:
-            self.vx = 0.0
-            self._tail_chase_dir = -1.0 if self.facing_left else 1.0
+            self.facing_left = False
+            self._tail_chase_dir = 1.0
             self._tail_chase_leg_time = 0.48
+            self.vx = 0.0
             self._enter_state(PetState.TAIL_CHASE, self.rng.uniform(4.5, 6.5))
         elif roll < 0.94:
             self.vx = 0.0
@@ -2734,11 +3146,14 @@ class PetWidget(QWidget):
             PetState.CHASE_BUTTERFLY,
             PetState.CHASE_PLANE,
             PetState.CHASE_BUBBLE,
+            PetState.FETCH_BALL,
         ):
             if self.state in (PetState.CHASE_BUTTERFLY, PetState.WALK_TO_GIFT, PetState.CHASE_PLANE, PetState.CHASE_BUBBLE) and self.state_elapsed < 0.5:
                 return "star_eyes"
             if abs(self.vx) > 150.0:
                 return f"run_{(int(t * 8.5) % 4) + 1}"
+            if self.state == PetState.FETCH_BALL:
+                return "star_eyes" if int(t * 1.4) % 3 == 0 else "sit_1"
             return "star_eyes" if self.state == PetState.CHASE_BUTTERFLY else f"walk_{(int(t * 6.5) % 4) + 1}"
         if self.state == PetState.KNEAD:
             return "knead_1" if int(t * 2.6) % 2 == 0 else "knead_2"
@@ -2747,113 +3162,19 @@ class PetWidget(QWidget):
         if self.state == PetState.FISHBOWL:
             return "fishbowl_1" if int(t * 1.4) % 3 != 0 else "fishbowl_2"
         if self.state == PetState.TAIL_CHASE:
-            return "tail_chase_1" if int(t * 5.2) % 2 == 0 else "tail_chase_2"
+            return f"tail_chase_{(int(t * 7.5) % 4) + 1}"
+        if self.state == PetState.OFFER_GIFT:
+            return "happy_1" if int(t * 1.5) % 3 == 0 else "sit_1"
+        if self.state == PetState.HIGH_FIVE:
+            return "high_five_1" if int(t * 2.2) % 2 == 0 else "high_five_2"
+        if self.state == PetState.TOAST_TEA:
+            return "happy_1" if int(t * 1.8) % 3 == 0 else "sit_1"
+        if self.state == PetState.INSPECT_CAN:
+            return "watch_1" if int(t * 2.4) % 2 == 0 else "watch_2"
+        if self.state == PetState.RAIN_SHELTER:
+            return "shelter_1" if int(t * 2.0) % 2 == 0 else "shelter_2"
         if self.state == PetState.SKETCH:
             return "sketch_1" if int(t * 2.8) % 2 == 0 else "sketch_2"
-        if self.state == PetState.CHASE_BUBBLE:
-            if self.active_bubble is None:
-                self._enter_state(PetState.IDLE, 45.0)
-                return
-            dx = self.active_bubble.screen_x - self._center_screen_x()
-            if abs(dx) > 48.0:
-                speed = 180.0
-                self.facing_left = dx < 0
-                self.vx = -speed if self.facing_left else speed
-                self.pos_x += self.vx * dt
-                self._clamp_x_to_surface()
-            else:
-                self.vx = 0.0
-                self.facing_left = dx < 0
-                if self._pounce_cooldown <= 0.0:
-                    self._pounce_cooldown = 1.9
-                    self._pounce_target = "bubble"
-                    self._pounce_target_x = self.active_bubble.screen_x
-                    self._enter_state(PetState.POUNCE_PREP, 0.36)
-            return
-
-        if self.state == PetState.KNEAD:
-            self.state_timer -= dt
-            self._knead_heart_timer -= dt
-            if self._knead_heart_timer <= 0.0:
-                self._knead_heart_timer = 3.2
-                self.particles.spawn_heart(self._canvas_w / 2.0, self._sprite_rect().top() + 8)
-            if self.state_timer <= 0.0:
-                self._use_cushion = False
-                self._pick_next_idle_state()
-            return
-
-        if self.state == PetState.CATNIP:
-            self.state_timer -= dt
-            self._catnip_sparkle_timer -= dt
-            if self._catnip_sparkle_timer <= 0.0:
-                self._catnip_sparkle_timer = self.rng.uniform(3.2, 5.2)
-                self.particles.spawn_sparkle(
-                    self._canvas_w / 2.0 + (32 if not self.facing_left else -32),
-                    self._sprite_rect().bottom() - 22,
-                    2,
-                )
-            if self.state_timer <= 0.0:
-                self._pick_next_idle_state()
-            return
-
-        if self.state == PetState.FISHBOWL:
-            self.state_timer -= dt
-            if self.state_timer <= 0.0:
-                self._pick_next_idle_state()
-            return
-
-        if self.state == PetState.SKETCH:
-            self.state_timer -= dt
-            self._page_sparkle_timer -= dt
-            if self._page_sparkle_timer <= 0.0:
-                self._page_sparkle_timer = self.rng.uniform(2.8, 4.4)
-                self.particles.spawn_sparkle(
-                    self._canvas_w / 2.0 + (12 if not self.facing_left else -12),
-                    self._sprite_rect().bottom() - 16,
-                    2,
-                )
-            if self.state_timer <= 0.0:
-                self._pick_next_idle_state()
-            return
-
-        if self.state == PetState.TAIL_CHASE:
-            self.state_timer -= dt
-            self._tail_chase_leg_time -= dt
-            speed = 210.0
-            self.vx = self._tail_chase_dir * speed
-            self.facing_left = self._tail_chase_dir < 0
-            self.pos_x += self.vx * dt
-
-            hit_wall = False
-            if self.pos_x <= min_x:
-                self.pos_x = min_x
-                self._tail_chase_dir = 1.0
-                hit_wall = True
-            elif self.pos_x >= max_x:
-                self.pos_x = max_x
-                self._tail_chase_dir = -1.0
-                hit_wall = True
-
-            if hit_wall or self._tail_chase_leg_time <= 0.0:
-                if not hit_wall:
-                    self._tail_chase_dir = -self._tail_chase_dir
-                self._tail_chase_leg_time = 0.48
-                self.facing_left = self._tail_chase_dir < 0
-                self.squash_x = 0.88
-                self.squash_y = 1.14
-                self.particles.spawn_dust(
-                    self._canvas_w / 2.0,
-                    self._sprite_rect().bottom() - 2,
-                    1.0 if self.facing_left else -1.0,
-                    2,
-                )
-
-            if self.state_timer <= 0.0:
-                self.vx = 0.0
-                self._enter_state(PetState.SIT, self.rng.uniform(90.0, 150.0))
-                self.emote("(⁄ ⁄•⁄ω⁄•⁄ ⁄)", 2.2, style="thought")
-            return
-
         if self.state == PetState.CHIN_SCRATCH:
             return "chin_1" if int(t * 2.4) % 2 == 0 else "chin_2"
         if self.state == PetState.MUSIC_DANCE:
@@ -3104,7 +3425,7 @@ class PetWidget(QWidget):
                 int(srect.bottom() - spix.height() + self.scale_factor),
                 spix,
             )
-        elif self.state == PetState.TEA_TIME:
+        elif self.state in (PetState.TEA_TIME, PetState.TOAST_TEA):
             tpix = self.sprite_cache.get_prop_pixmap("prop_teacup", ps)
             cup_x = (
                 srect.right() - self.scale_factor * 2
@@ -3284,6 +3605,11 @@ class PetWidget(QWidget):
             return "play"
 
         # Slow gentle click: relaxed soft meow + cozy squash + floating heart
+        if self.state in (PetState.SLEEP, PetState.LOAF) and self.rng.random() < 0.45:
+            self.mood = min(100.0, self.mood + 6.0)
+            self.particles.spawn_heart(self._canvas_w / 2.0, self._sprite_rect().top() + 6)
+            self._wake_from_rest(PetState.HAPPY, 1.8, user_initiated=True)
+            return "soft"
         self.sounds.play_random(MEOW_SOFT, cooldown=0.28, volume_scale=0.92)
         self.squash_x = 1.08
         self.squash_y = 0.93
@@ -3298,17 +3624,45 @@ class PetWidget(QWidget):
             event.accept()
             return
 
+        if event.button() == Qt.LeftButton and self.state == PetState.TOAST_TEA:
+            if self._teacup_hit_rect().contains(event.pos()) or self._hit_rect().contains(event.pos()):
+                self.mood = min(100.0, self.mood + 12.0)
+                self.sounds.play("chime")
+                self.sounds.play_random(MEOW_SOFT, cooldown=0.20, volume_scale=0.95)
+                cup_rect = self._teacup_hit_rect()
+                self.particles.spawn_sparkle(cup_rect.center().x(), cup_rect.top() + 4, 7)
+                self.particles.spawn_heart(self._canvas_w / 2.0, self._sprite_rect().top() + 4)
+                self._enter_state(PetState.TEA_TIME, self.rng.uniform(70.0, 140.0))
+                self.emote("(≧◡≦) ☕", 2.4)
+                event.accept()
+                return
+
         if event.button() == Qt.LeftButton and self._hit_rect().contains(event.pos()):
+            if self.state == PetState.HIGH_FIVE:
+                self.mood = min(100.0, self.mood + 14.0)
+                self.squash_x = 0.86
+                self.squash_y = 1.18
+                self.sounds.play("pop", cooldown=0.14, volume_scale=1.05)
+                self.sounds.play_random(MEOW_PLAY, cooldown=0.18, volume_scale=1.0)
+                self.particles.spawn_sparkle(self._canvas_w / 2.0 + 18, self._sprite_rect().top() + 6, 8)
+                self.particles.spawn_heart(self._canvas_w / 2.0, self._sprite_rect().top() + 4)
+                self._enter_state(PetState.HAPPY, 2.0)
+                self.emote("ヽ(>∀<☆)ノ", 2.3)
+                event.accept()
+                return
+
             if self.state == PetState.BOX:
                 self._box_hovering = False
+                self.mood = min(100.0, self.mood + 10.0)
                 self.vy = -380.0
                 self.vx = 0.0
                 self.squash_x = 0.85
                 self.squash_y = 1.2
                 self._enter_state(PetState.FALLING, 1.0)
                 self.sounds.play_random(MEOW_PLAY, cooldown=0.18, volume_scale=1.05)
+                self.particles.spawn_confetti(self._canvas_w / 2.0, self._sprite_rect().top() + 18, 18)
                 self.particles.spawn_exclaim(self._canvas_w / 2.0, self._sprite_rect().top() - 6)
-                self.emote("Σ(ﾟДﾟ)", 1.9)
+                self.emote("ヽ(>∀<☆)ノ", 2.0)
                 event.accept()
                 return
 
@@ -3601,6 +3955,25 @@ class PetWidget(QWidget):
         )
         event_menu.addAction("🌠 流星许愿时刻").triggered.connect(
             lambda: self.trigger_random_event("meteor", user_initiated=True)
+        )
+        event_menu.addSeparator()
+        event_menu.addAction("🎁 叼来小礼物").triggered.connect(
+            lambda: self.trigger_random_event("bring_gift", user_initiated=True)
+        )
+        event_menu.addAction("✋ 伸爪求击掌").triggered.connect(
+            lambda: self.trigger_random_event("high_five", user_initiated=True)
+        )
+        event_menu.addAction("☕ 举杯求碰杯").triggered.connect(
+            lambda: self.trigger_random_event("toast_tea", user_initiated=True)
+        )
+        event_menu.addAction("🥫 神秘小罐头").triggered.connect(
+            lambda: self.trigger_random_event("can_food", user_initiated=True)
+        )
+        event_menu.addAction("🔔 弹力铃铛球").triggered.connect(
+            lambda: self.trigger_random_event("fetch_ball", user_initiated=True)
+        )
+        event_menu.addAction("🌧️ 小乌云与彩虹").triggered.connect(
+            lambda: self.trigger_random_event("rain_cloud", user_initiated=True)
         )
 
         act_menu = menu.addMenu("🎭 指定动作")

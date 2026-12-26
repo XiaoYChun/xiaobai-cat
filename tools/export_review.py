@@ -37,7 +37,9 @@ ACTION_GROUPS: list[dict] = [
     {"id": "knead", "title": "垫子上踩奶", "frames": ["knead_1", "knead_2"], "fps": 2.6, "under": "prop_cushion"},
     {"id": "catnip", "title": "嗅嗅小猫草", "frames": ["catnip_1", "catnip_2"], "fps": 2.0, "side": "prop_catnip"},
     {"id": "fishbowl", "title": "鱼缸捞小鱼", "frames": ["fishbowl_1", "fishbowl_2"], "fps": 1.8, "sideFrames": ["prop_fishbowl_1", "prop_fishbowl_2"]},
-    {"id": "tail_chase", "title": "扑尾巴转圈", "frames": ["tail_chase_1", "tail_chase_2"], "fps": 4.2, "scamper": True},
+    {"id": "tail_chase", "title": "扑尾巴转圈 (360°)", "frames": ["tail_chase_1", "tail_chase_2", "tail_chase_3", "tail_chase_4"], "fps": 7.5, "spinOrbit": True},
+    {"id": "high_five", "title": "伸爪求击掌", "frames": ["high_five_1", "high_five_2"], "fps": 2.2},
+    {"id": "rain_shelter", "title": "小乌云避雨", "frames": ["shelter_1", "shelter_2"], "fps": 2.0, "overTop": "rain_cloud"},
     {"id": "box", "title": "纸箱躲猫猫", "frames": ["box_1", "box_2", "box_1", "box_3"], "fps": 1.4},
     {"id": "pounce", "title": "蓄力扑跃", "frames": ["pounce_prep_1", "pounce_prep_2", "jump_up", "fall_down"], "fps": 4.0},
     {"id": "grab", "title": "被拎起来扑腾", "frames": ["grab_1", "grab_2"], "fps": 8.0},
@@ -512,11 +514,17 @@ function renderComposite(canvas, frameName, opts = {}, elapsedSec = 0) {
   const spritePx = 24 * s;
   const sx = Math.round((cw - spritePx) / 2);
   const sy = Math.round(ch - spritePx - 6 * s);
-  const mirror = opts.scamper
-    ? (Math.sin(elapsedSec * 4.4) < 0 ? !state.mirror : state.mirror)
-    : state.mirror;
-  const scamperDx = opts.scamper ? Math.round(Math.sin(elapsedSec * 4.4) * (s * 8.5)) : 0;
-  const scamperDy = opts.scamper ? -Math.round(Math.abs(Math.sin(elapsedSec * 8.8)) * (s * 1.4)) : 0;
+  const mirror = opts.spinOrbit
+    ? false
+    : (opts.scamper
+      ? (Math.sin(elapsedSec * 4.4) < 0 ? !state.mirror : state.mirror)
+      : state.mirror);
+  const scamperDx = opts.spinOrbit
+    ? Math.round(Math.sin(elapsedSec * 5.2) * (s * 4.2))
+    : (opts.scamper ? Math.round(Math.sin(elapsedSec * 4.4) * (s * 8.5)) : 0);
+  const scamperDy = opts.spinOrbit
+    ? -Math.round(Math.abs(Math.sin(elapsedSec * 10.4)) * (s * 0.8))
+    : (opts.scamper ? -Math.round(Math.abs(Math.sin(elapsedSec * 8.8)) * (s * 1.4)) : 0);
   const floatDy = (opts.pin === "cloud" || opts.pin === "moon" || opts.pin === "balloon")
     ? Math.round(Math.sin(elapsedSec * 2.2) * (s * 0.8))
     : 0;
@@ -641,6 +649,24 @@ function renderComposite(canvas, frameName, opts = {}, elapsedSec = 0) {
         ctx.beginPath();
         ctx.ellipse(stx, sty, r, r * 0.78, 0, 0, Math.PI * 2);
         ctx.fill();
+      }
+    }
+  }
+  // Optional floating prop directly above the cat (e.g. rain_cloud)
+  if (opts.overTop) {
+    const pr = DATA.props[opts.overTop];
+    const pw = pr[0].length * ps;
+    const ph = pr.length * ps;
+    const ox = sx + Math.floor((spritePx - pw) / 2);
+    const oy = sy - ph + s * 3 + Math.round(Math.sin(elapsedSec * 2.4) * ps * 0.8);
+    drawGrid(ctx, pr, DATA.prop_palettes[opts.overTop], ox, oy, ps, false, `prop:${opts.overTop}:0`);
+    if (opts.overTop === "rain_cloud") {
+      ctx.fillStyle = "#80cfff";
+      for (let i = 0; i < 4; i++) {
+        const phase = (elapsedSec * 1.9 + i * 0.25) % 1.0;
+        const dx = ox + ps * 2 + i * ((pw - ps * 4) / 3);
+        const dy = oy + ph - ps + phase * (s * 6.5);
+        ctx.fillRect(Math.round(dx), Math.round(dy), Math.max(2, Math.floor(ps * 0.6)), Math.max(4, ps * 2));
       }
     }
   }
